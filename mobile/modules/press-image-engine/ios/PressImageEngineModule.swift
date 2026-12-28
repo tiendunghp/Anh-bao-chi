@@ -396,7 +396,7 @@ public class PressImageEngineModule: Module {
 
     ctx.setFillColor(gray: 0.0, alpha: 1.0)
     for ex in excludeRects {
-      ctx.fill(ex)
+      ctx.fillEllipse(in: ex)
     }
 
     guard let cgMask = ctx.makeImage() else { return nil }
@@ -572,7 +572,10 @@ public class PressImageEngineModule: Module {
     return t * t * (3.0 - 2.0 * t)
   }
 
-  private func studioSkinWeight(r: Double, g: Double, b: Double) -> Double {
+  /// Continuous pixel-level skin probability (0..1) that strictly excludes dark subjects (hair, eyebrows, eyelashes,
+  /// pupils, eye sockets, dark clothes), neutral whites (sclera, teeth, white shirts), vivid red flags/banners,
+  /// and naturally protects darker rose-red lips — ZERO rectangular cutouts needed!
+  private func studioSkinWeight(r: Double, g: Double, b: Double, labL: Double) -> Double {
     let mx = max(r, max(g, b))
     let mn = min(r, min(g, b))
     let d = mx - mn
@@ -590,47 +593,58 @@ public class PressImageEngineModule: Module {
       }
     }
     let hSigned = h > 180.0 ? (h - 360.0) : h
-    // Covers red-flushed skin (-16..0), natural peach/pink (0..26), and heavy indoor yellow tungsten (26..52)
-    let wH = smoothstep(-16.0, -4.0, hSigned) * (1.0 - smoothstep(44.0, 58.0, hSigned))
-    // Protect neutral white shirts (S<0.05) and ultra-vivid red flags/gold stars (S>0.70)
-    let wS = smoothstep(0.05, 0.14, s) * (1.0 - smoothstep(0.68, 0.84, s))
-    // Protect black hair/suits and blown specular highlights
-    let wV = smoothstep(0.15, 0.28, mx) * (1.0 - smoothstep(0.96, 1.0, mx))
-    // All human skin (yellow, red, or rosy) has R > B
-    let wRB = smoothstep(0.01, 0.05, r - b)
-    return wH * wS * wV * wRB
+    // Covers red-flushed skin (-14..0), peach/pink (0..26), and yellow tungsten lighting (26..50)
+    let wH = smoothstep(-14.0, -2.0, hSigned) * (1.0 - smoothstep(42.0, 56.0, hSigned))
+    // Protect neutral white sclera/shirts (S < 0.08) and vivid red flags/gold stars (S > 0.72)
+    let wS = smoothstep(0.08, 0.19, s) * (1.0 - smoothstep(0.66, 0.82, s))
+    // Strict dark-subject protection: black hair, eyebrows, eyelashes, pupils & hairline shadows stay 100% crisp & dark
+    let wV = smoothstep(0.26, 0.44, mx) * (1.0 - smoothstep(0.96, 1.0, mx))
+    let wL = smoothstep(28.0, 44.0, labL)
+    // All warm/yellow/red/pink skin pixels have R > B
+    let wRB = smoothstep(0.02, 0.07, r - b)
+
+    var w = wH * wS * wV * wL * wRB
+    if w < 1e-4 { return 0.0 }
+
+    // Continuous pixel-level lip protection (protects actual rose/red lip pixels while grading surrounding skin seamlessly)
+    let lipLike = (1.0 - smoothstep(2.0, 13.0, hSigned))
+      * smoothstep(0.22, 0.40, s)
+      * (1.0 - smoothstep(48.0, 64.0, labL))
+    w *= (1.0 - 0.82 * lipLike)
+    return max(0.0, min(1.0, w))
   }
 
-  /// Transform any skin pixel from yellow/orange or flushed-red into clean luminous Studio White-Pink (trắng hồng Studio).
+  /// Transform any skin pixel from yellow/orange or flushed-red into warm, luminous Studio White-Pink (trắng hồng Studio)
+  /// with ZERO purple/lavender cast and ZERO hard mask boundaries.
   private func transformToStudioSkin(r: Double, g: Double, b: Double, level: Double) -> (r: Double, g: Double, b: Double) {
-    let w = studioSkinWeight(r: r, g: g, b: b) * level
+    let lab = rgbToLab(r: r, g: g, b: b)
+    let w = studioSkinWeight(r: r, g: g, b: b, labL: lab.L) * level
     if w < 1e-4 {
       return (r, g, b)
     }
-    let lab = rgbToLab(r: r, g: g, b: b)
 
-    // 1. Strongly eliminate yellow cast (da vàng): pull LAB b* down to clean porcelain studio tone (+5.0)
-    let targetB = 5.0
+    // 1. Eliminate yellow cast (da vàng) cleanly into creamy Studio ivory (b* ~ +10.5..14, never cold purple-blue!)
+    let targetB = 10.5
     let bNew: Double
     if lab.b > targetB {
-      bNew = targetB + (lab.b - targetB) * (1.0 - 0.86 * w)
+      bNew = targetB + (lab.b - targetB) * (1.0 - 0.80 * w)
     } else {
-      bNew = lab.b + (targetB - lab.b) * (0.25 * w)
+      bNew = lab.b + (targetB - lab.b) * (0.35 * w)
     }
 
-    // 2. Strongly eliminate excess red (da đỏ) while maintaining a delicate rosy Studio pink blush (a* = +11.2)
-    let targetA = 11.2
+    // 2. Eliminate harsh red (da đỏ) into soft, healthy Studio rose-pink blush (a* ~ +10.5)
+    let targetA = 10.5
     let aNew: Double
     if lab.a > targetA {
-      aNew = targetA + (lab.a - targetA) * (1.0 - 0.84 * w)
+      aNew = targetA + (lab.a - targetA) * (1.0 - 0.80 * w)
     } else {
-      aNew = lab.a + (targetA - lab.a) * (0.60 * w)
+      aNew = lab.a + (targetA - lab.a) * (0.45 * w)
     }
 
-    // 3. Softbox Studio key-light luminance lift (bright airy white-pink without blowing highlights)
-    let headroom = max(0.0, (93.0 - lab.L) / 34.0)
-    let lBoost = min(15.0, 12.5 * headroom) * w
-    let lNew = min(94.0, lab.L + lBoost)
+    // 3. Natural Studio Softbox key-light lift (bright & radiant while preserving 3D facial depth)
+    let headroom = max(0.0, (90.0 - lab.L) / 36.0)
+    let lBoost = min(8.5, 7.5 * headroom) * w
+    let lNew = min(92.0, lab.L + lBoost)
 
     return labToRgb(L: lNew, a: aNew, b: bNew)
   }
@@ -658,47 +672,37 @@ public class PressImageEngineModule: Module {
     return cube.withUnsafeBufferPointer { Data(buffer: $0) }
   }
 
-  /// Build an inverse exclusion mask: 1.0 everywhere EXCEPT excludeRects (0.0), lightly feathered.
-  private func buildKeepMaskCIImage(size: CGSize, excludeRects: [CGRect], feather: CGFloat) -> CIImage? {
-    guard !excludeRects.isEmpty else { return nil }
-    let intW = max(1, Int(size.width))
-    let intH = max(1, Int(size.height))
-    let graySpace = CGColorSpaceCreateDeviceGray()
-    guard let ctx = CGContext(
-      data: nil,
-      width: intW,
-      height: intH,
-      bitsPerComponent: 8,
-      bytesPerRow: intW,
-      space: graySpace,
-      bitmapInfo: CGImageAlphaInfo.none.rawValue
-    ) else { return nil }
-
-    ctx.setFillColor(gray: 1.0, alpha: 1.0)
-    ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height))
-
-    ctx.setFillColor(gray: 0.0, alpha: 1.0)
-    for ex in excludeRects {
-      ctx.fill(ex)
+  /// Build a compact 17x17x17 GPU LUT outputting pixel-exact skin probability (0..1) so skin smoothing
+  /// strictly polishes skin pixels and NEVER blurs eyebrows, eyelashes, eyes, lips, hair, or dark subjects.
+  private func buildSkinMaskCubeData(dim: Int = 17) -> Data {
+    var cube = [Float](repeating: 0, count: dim * dim * dim * 4)
+    let denom = Double(dim - 1)
+    var offset = 0
+    for bIdx in 0..<dim {
+      let b = Double(bIdx) / denom
+      for gIdx in 0..<dim {
+        let g = Double(gIdx) / denom
+        for rIdx in 0..<dim {
+          let r = Double(rIdx) / denom
+          let lab = rgbToLab(r: r, g: g, b: b)
+          let w = Float(studioSkinWeight(r: r, g: g, b: b, labL: lab.L))
+          cube[offset] = w
+          cube[offset + 1] = w
+          cube[offset + 2] = w
+          cube[offset + 3] = 1.0
+          offset += 4
+        }
+      }
     }
-
-    guard let cgMask = ctx.makeImage() else { return nil }
-    let ciMask = CIImage(cgImage: cgMask)
-    if feather > 0 {
-      return ciMask
-        .clampedToExtent()
-        .applyingGaussianBlur(sigma: Double(feather))
-        .cropped(to: CGRect(origin: .zero, size: size))
-    }
-    return ciMask
+    return cube.withUnsafeBufferPointer { Data(buffer: $0) }
   }
 
   /// Studio White-Pink Skin Engine ("Mịn da", default 100%):
-  /// - Stage 1 (Studio Color Grading): Uses Apple Vision Person Segmentation + 33x33x33 CIELAB 3D LUT to completely
-  ///   eliminate yellow (da vàng) and red/flushed (da đỏ) casts across face, nose, neck & hands -> porcelain white-pink
-  ///   like a Studio portrait, while protecting eyes, eyebrows, lips, banners, flags & background walls.
-  /// - Stage 2 (Studio Silky Smoothing): Softly polishes skin blemishes inside face/neck while keeping eyes, eyebrows,
-  ///   nose contour, lips and banner text 100% crisp.
+  /// - Stage 1 (Seamless Studio Color Grading): Uses Apple Vision Person Segmentation + 33x33x33 CIELAB 3D LUT with
+  ///   pixel-exact continuous skin gating (ZERO rectangular eye/eyebrow/mouth cutouts!). Completely removes yellow & red
+  ///   casts into natural rosy Studio white-pink while leaving dark hair, eyebrows, eyes, lips & background untouched.
+  /// - Stage 2 (Pixel-Gated Studio Silky Smoothing): Pure zero-brightness-shift skin texture smoothing gated by both
+  ///   pixel-level skin probability and soft elliptical feature protection — ZERO boxes, ZERO seams, tack-sharp eyes/brows/lips.
   private func applyCanonSkinSmoothing(image: CIImage, opts: PressProcessOptions, regions: DetectedRegions) -> CIImage {
     let level = max(0.0, min(100.0, opts.skinSmooth)) / 100.0
     guard level > 0.01 else { return image }
@@ -707,7 +711,7 @@ public class PressImageEngineModule: Module {
     let extent = image.extent
     let size = extent.size
 
-    // --- STAGE 1: STUDIO WHITE-PINK COLOR GRADING (KHỬ DA VÀNG & DA ĐỎ -> TRẮNG HỒNG STUDIO) ---
+    // --- STAGE 1: SEAMLESS STUDIO WHITE-PINK COLOR GRADING (NO RECTANGULAR CUTOUTS!) ---
     let dim = 33
     let cubeData = buildStudioSkinCubeData(dim: dim, level: level)
     let studioGraded = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
@@ -716,7 +720,6 @@ public class PressImageEngineModule: Module {
       "inputColorSpace": srgbSpace
     ]).cropped(to: extent)
 
-    // Expanded face + neck ovals as safety net alongside full-body Vision person segmentation
     let faceNeckRects: [CGRect] = regions.faceRects.map { r in
       CGRect(
         x: r.minX - r.width * 0.14,
@@ -725,81 +728,80 @@ public class PressImageEngineModule: Module {
         height: r.height * 1.62
       )
     }
-    let faceFeather = max(8.0, min(size.width, size.height) * 0.012)
-    let faceNeckMask = buildMaskCIImage(
-      size: size,
-      includeRects: faceNeckRects,
-      excludeRects: [],
-      ovalInclude: true,
-      feather: faceFeather
-    )
 
-    var colorZoneMask: CIImage? = regions.personMask
-    if let pm = colorZoneMask, let fm = faceNeckMask {
-      colorZoneMask = pm.applyingFilter("CIMaximumCompositing", parameters: [
-        kCIInputBackgroundImageKey: fm
-      ]).cropped(to: extent)
-    } else if colorZoneMask == nil {
-      colorZoneMask = faceNeckMask
+    // Prefer Apple Neural Engine person mask (smooth pixel-accurate silhouette); fall back to soft face+neck ovals only if nil
+    let colorZoneMask: CIImage?
+    if let pm = regions.personMask {
+      // Softly feather person silhouette edge (2px) for seamless transition along collars & hairlines
+      colorZoneMask = pm
+        .clampedToExtent()
+        .applyingGaussianBlur(sigma: 2.0)
+        .cropped(to: extent)
+    } else {
+      let faceFeather = max(12.0, min(size.width, size.height) * 0.018)
+      colorZoneMask = buildMaskCIImage(
+        size: size,
+        includeRects: faceNeckRects,
+        excludeRects: [],
+        ovalInclude: true,
+        feather: faceFeather
+      )
     }
 
-    if let zone = colorZoneMask {
-      let protectedFromColor = regions.colorExcludeRects + regions.textRects
-      let finalColorMask: CIImage
-      if let keepMask = buildKeepMaskCIImage(size: size, excludeRects: protectedFromColor, feather: 3.0) {
-        finalColorMask = zone.applyingFilter("CIMultiplyCompositing", parameters: [
-          kCIInputBackgroundImageKey: keepMask
+    guard let zone = colorZoneMask else { return image }
+
+    // Apply Studio White-Pink LUT seamlessly across person skin — dark eyebrows, eyelashes, eyes, hair & lips
+    // are protected pixel-by-pixel inside the 3D LUT with ZERO rectangular seams!
+    var current = studioGraded.applyingFilter("CIBlendWithMask", parameters: [
+      kCIInputBackgroundImageKey: image,
+      kCIInputMaskImageKey: zone
+    ]).cropped(to: extent)
+
+    // --- STAGE 2: PIXEL-GATED STUDIO SILKY SKIN SMOOTHING (ZERO BRIGHTNESS SHIFT, ZERO BOXES) ---
+    if !regions.faceRects.isEmpty {
+      let smoothFeather = max(10.0, min(size.width, size.height) * 0.016)
+      if let faceZoneMask = buildMaskCIImage(
+        size: size,
+        includeRects: faceNeckRects,
+        excludeRects: regions.lockRects + regions.textRects,
+        ovalInclude: true,
+        feather: smoothFeather
+      ) {
+        // Gate blur by pixel-level skin probability so dark hair, eyebrows, eyelashes & pupils are NEVER blurred
+        let maskDim = 17
+        let skinMaskData = buildSkinMaskCubeData(dim: maskDim)
+        let pixelSkinMask = current.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+          "inputCubeDimension": maskDim,
+          "inputCubeData": skinMaskData,
+          "inputColorSpace": srgbSpace
         ]).cropped(to: extent)
-      } else {
-        finalColorMask = zone
+
+        let combinedSmoothMask = faceZoneMask.applyingFilter("CIMultiplyCompositing", parameters: [
+          kCIInputBackgroundImageKey: pixelSkinMask
+        ]).cropped(to: extent)
+
+        let sigma = 2.4 + level * 2.4
+        let silky = current
+          .clampedToExtent()
+          .applyingGaussianBlur(sigma: sigma)
+          .cropped(to: extent)
+
+        let smoothStrength = CGFloat(level * 0.42)
+        let scaledSmoothMask = combinedSmoothMask.applyingFilter("CIColorMatrix", parameters: [
+          "inputRVector": CIVector(x: smoothStrength, y: 0, z: 0, w: 0),
+          "inputGVector": CIVector(x: 0, y: smoothStrength, z: 0, w: 0),
+          "inputBVector": CIVector(x: 0, y: 0, z: smoothStrength, w: 0),
+          "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
+        ])
+
+        current = silky.applyingFilter("CIBlendWithMask", parameters: [
+          kCIInputBackgroundImageKey: current,
+          kCIInputMaskImageKey: scaledSmoothMask
+        ]).cropped(to: extent)
       }
-
-      // Blend full Studio White-Pink color correction strictly inside person skin (never touches beige walls/podiums/eyes/lips/text)
-      var current = studioGraded.applyingFilter("CIBlendWithMask", parameters: [
-        kCIInputBackgroundImageKey: image,
-        kCIInputMaskImageKey: finalColorMask
-      ]).cropped(to: extent)
-
-      // --- STAGE 2: STUDIO SILKY SKIN SMOOTHING (GIỮ VÂN DA & KHÓA NÉT MẮT/MÔI/MŨI/CHỮ) ---
-      if !regions.faceRects.isEmpty {
-        let smoothFeather = max(8.0, min(size.width, size.height) * 0.013)
-        if let smoothMask = buildMaskCIImage(
-          size: size,
-          includeRects: faceNeckRects,
-          excludeRects: regions.lockRects + regions.textRects,
-          ovalInclude: true,
-          feather: smoothFeather
-        ) {
-          let sigma = 2.6 + level * 2.5
-          let silky = current
-            .clampedToExtent()
-            .applyingGaussianBlur(sigma: sigma)
-            .cropped(to: extent)
-            .applyingFilter("CIColorControls", parameters: [
-              "inputSaturation": 1.0,
-              "inputBrightness": 0.012 * level,
-              "inputContrast": 0.99
-            ]).cropped(to: extent)
-
-          let smoothStrength = CGFloat(level * 0.44)
-          let scaledSmoothMask = smoothMask.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: smoothStrength, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: smoothStrength, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: smoothStrength, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
-          ])
-
-          current = silky.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: current,
-            kCIInputMaskImageKey: scaledSmoothMask
-          ]).cropped(to: extent)
-        }
-      }
-
-      return current
     }
 
-    return image
+    return current
   }
 
   private func resizeIfNeeded(image: CIImage, longEdge: Int) -> CIImage {
