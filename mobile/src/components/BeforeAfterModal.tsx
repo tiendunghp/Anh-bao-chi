@@ -66,9 +66,13 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({ visible, ite
         Alert.alert('Thiếu quyền Album', 'Vui lòng cấp quyền lưu ảnh vào Album điện thoại.');
         return;
       }
-      const target = `${FileSystem.cacheDirectory}${item.outputFilename || 'anh_bao_chi_srgb.jpg'}`;
-      const dl = await FileSystem.downloadAsync(afterSrc, target);
-      await MediaLibrary.saveToLibraryAsync(dl.uri);
+      let localUri = afterSrc;
+      if (afterSrc.startsWith('http://') || afterSrc.startsWith('https://')) {
+        const target = `${FileSystem.cacheDirectory}${item.outputFilename || 'anh_bao_chi_srgb.jpg'}`;
+        const dl = await FileSystem.downloadAsync(afterSrc, target);
+        localUri = dl.uri;
+      }
+      await MediaLibrary.saveToLibraryAsync(localUri);
       Alert.alert('Đã lưu thành công', 'Ảnh JPG sRGB đã được lưu vào Album điện thoại.');
     } catch (err) {
       Alert.alert('Lỗi lưu ảnh', err instanceof Error ? err.message : 'Không thể lưu ảnh.');

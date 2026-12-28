@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as WebBrowser from 'expo-web-browser';
@@ -355,7 +357,95 @@ export const MainScreen: React.FC = () => {
     [api],
   );
 
-  // ---- Start Real Batch Processing via FastAPI Backend ----
+  const handleCheckServer = async (): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const h = await api.checkHealth();
+      return {
+        ok: true,
+        message: `Kết nối thành công: ${h.app_name} (OAuth Drive: ${h.google_oauth_configured ? 'Sẵn sàng' : 'Chưa cấu hình .env'})`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: `Không kết nối được ${apiBaseUrl} (${err instanceof Error ? err.message : 'Lỗi mạng'})`,
+      };
+    }
+  };
+
+  const runOnDeviceFallback = async (itemsToProcess: LocalQueueItem[]) => {
+    const localImages = itemsToProcess.filter((i) => i.kind === 'image' && i.uri);
+    if (!localImages.length) {
+      Alert.alert(
+        'Cần kết nối Backend',
+        'File RAW (CR3/ARW/NEF) và link Google Drive cần kết nối máy chủ Backend FastAPI.',
+      );
+      return;
+    }
+
+    setIsProcessing(true);
+    let doneCount = 0;
+    for (const item of localImages) {
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.localId === item.localId
+            ? { ...q, status: 'processing', stepLabel: 'Xử lý trên máy...', progress: 50 }
+            : q,
+        ),
+      );
+      try {
+        const actions: ImageManipulator.Action[] = [];
+        if (options.long_edge) {
+          actions.push({ resize: { width: options.long_edge } });
+        }
+        const manipulated = await ImageManipulator.manipulateAsync(item.uri!, actions, {
+          compress: Math.max(0.7, Math.min(0.98, options.jpeg_quality / 100)),
+          format: ImageManipulator.SaveFormat.JPEG,
+        });
+        const info = await FileSystem.getInfoAsync(manipulated.uri);
+        const stem = item.name.replace(/\.[^.]+$/, '');
+        const outName = `${options.file_prefix}${stem}_sRGB.jpg`;
+        doneCount += 1;
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.localId === item.localId
+              ? {
+                  ...q,
+                  status: 'done',
+                  stepLabel: 'Xong (Trên máy)',
+                  progress: 100,
+                  afterUrl: manipulated.uri,
+                  outputFilename: outName,
+                  outputBytes: info.exists && 'size' in info ? info.size : undefined,
+                  rotationAppliedDeg: 0,
+                  facesLocked: 0,
+                  textRegionsLocked: 0,
+                }
+              : q,
+          ),
+        );
+      } catch (err) {
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.localId === item.localId
+              ? {
+                  ...q,
+                  status: 'failed',
+                  stepLabel: 'Lỗi xử lý',
+                  error: err instanceof Error ? err.message : 'Lỗi không xác định',
+                }
+              : q,
+          ),
+        );
+      }
+    }
+    setIsProcessing(false);
+    Alert.alert(
+      'Hoàn tất xử lý trên máy ✅',
+      `Đã chuẩn hóa ${doneCount} ảnh JPG (${options.long_edge ? `${options.long_edge}px` : 'Gốc'}). Chạm vào ảnh để so sánh Before/After và lưu về Album.`,
+    );
+  };
+
+  // ---- Start Real Batch Processing via FastAPI Backend (with On-Device fallback) ----
   const handleStartBatch = async () => {
     const pending = queue.filter((q) => q.status === 'queued' || q.status === 'failed');
     if (!pending.length) {
@@ -461,11 +551,20 @@ export const MainScreen: React.FC = () => {
       }, 900);
     } catch (err) {
       setIsProcessing(false);
+      const hasLocalImages = pending.some((p) => p.kind === 'image' && p.uri);
       Alert.alert(
-        'Không thể kết nối Backend API',
-        err instanceof Error
-          ? `${err.message}\n\nKiểm tra địa chỉ Backend trong mục cài đặt (${apiBaseUrl}).`
-          : 'Vui lòng kiểm tra máy chủ FastAPI.',
+        'Chưa kết nối được Backend API',
+        `${err instanceof Error ? err.message : 'Không thể kết nối máy chủ.'}\n\nĐịa chỉ hiện tại: ${apiBaseUrl}`,
+        hasLocalImages
+          ? [
+              { text: 'Cấu hình Server', onPress: () => setShowSettingsSheet(true) },
+              { text: 'Xử lý nhanh trên iPhone', onPress: () => runOnDeviceFallback(pending) },
+              { text: 'Đóng', style: 'cancel' },
+            ]
+          : [
+              { text: 'Cấu hình Server', onPress: () => setShowSettingsSheet(true) },
+              { text: 'Đóng', style: 'cancel' },
+            ],
       );
     }
   };
@@ -646,6 +745,7 @@ export const MainScreen: React.FC = () => {
         apiBaseUrl={apiBaseUrl}
         onChangeOptions={setOptions}
         onChangeApiBaseUrl={setApiBaseUrl}
+        onCheckServer={handleCheckServer}
         onClose={() => setShowSettingsSheet(false)}
       />
       <DriveAccountSheet

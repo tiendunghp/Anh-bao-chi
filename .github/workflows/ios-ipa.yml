@@ -1,0 +1,203 @@
+name: iOS Build & Package IPA (Ảnh Báo Chí)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/ios-ipa.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag GitHub Release để đính kèm file .ipa'
+        type: string
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    name: Build & Package AnhBaoChi-iOS-Unsigned.ipa (macOS)
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show macOS & Xcode environment
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          pod --version
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Mobile JS dependencies
+        working-directory: mobile
+        run: |
+          npm install --legacy-peer-deps
+          npm run typecheck
+
+      - name: Generate native iOS project (Expo Prebuild)
+        working-directory: mobile
+        run: |
+          npx expo prebuild --platform ios --clean --no-install
+          echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
+          ls -la ios/
+
+      - name: Install CocoaPods dependencies
+        working-directory: mobile/ios
+        run: |
+          pod install --repo-update
+
+      - name: Build iOS Device Release arm64 (.app with bundled JS)
+        working-directory: mobile/ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace AnhBaoChi.xcworkspace \
+            -scheme AnhBaoChi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            | tee build_ios.log | tail -n 120
+
+      - name: Package & Verify AnhBaoChi-iOS-Unsigned.ipa
+        id: pkg
+        working-directory: mobile/ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/AnhBaoChi.app"
+          test -d "$APP_PATH" || { echo "[ERROR] Missing $APP_PATH"; ls -la build/Build/Products/Release-iphoneos || true; exit 1; }
+
+          echo "=== Verifying bundled JS & Info.plist ==="
+          test -s "$APP_PATH/main.jsbundle" \
+            && echo "[OK] main.jsbundle found ($(ls -lh "$APP_PATH/main.jsbundle" | awk '{print $5}'))" \
+            || { echo "[ERROR] Missing or empty main.jsbundle in $APP_PATH"; ls -la "$APP_PATH"; exit 1; }
+
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist" || true
+
+          rm -rf dist ../../AnhBaoChi-iOS-Unsigned.ipa
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          (cd dist && zip -r -y ../../../AnhBaoChi-iOS-Unsigned.ipa Payload >/dev/null)
+          unzip -tq ../../AnhBaoChi-iOS-Unsigned.ipa
+
+          IPA_SIZE=$(ls -lh ../../AnhBaoChi-iOS-Unsigned.ipa | awk '{print $5}')
+          echo "ipa_size=$IPA_SIZE" >> "$GITHUB_OUTPUT"
+          echo "[OK] Packaged & verified AnhBaoChi-iOS-Unsigned.ipa ($IPA_SIZE)"
+
+      - name: Upload AnhBaoChi-iOS-Unsigned.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnhBaoChi-iOS-Unsigned-IPA
+          path: AnhBaoChi-iOS-Unsigned.ipa
+          retention-days: 30
+
+      - name: Optional Signed IPA (when Apple Developer Secrets are configured)
+        id: sign
+        working-directory: mobile/ios
+        env:
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          if [ -z "$IOS_P12_BASE64" ] || [ -z "$IOS_P12_PASSWORD" ] || [ -z "$IOS_APP_PROFILE_BASE64" ] || [ -z "$IOS_TEAM_ID" ]; then
+            echo "Apple Developer signing secrets not configured; skipping paid signed IPA export."
+            echo "has_signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          echo "$IOS_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$IOS_P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$IOS_APP_PROFILE_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/app.mobileprovision
+
+          xcodebuild archive \
+            -workspace AnhBaoChi.xcworkspace \
+            -scheme AnhBaoChi \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/AnhBaoChi.xcarchive" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID"
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>ad-hoc</string>
+            <key>teamID</key>
+            <string>${IOS_TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/AnhBaoChi.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/SignedExport"
+
+          echo "has_signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Signed IPA Artifact (when configured)
+        if: steps.sign.outputs.has_signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnhBaoChi-iOS-Signed-IPA
+          path: ${{ runner.temp }}/SignedExport/*.ipa
+          retention-days: 30
+
+      - name: Publish IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag || 'v1.0.0' }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" AnhBaoChi-iOS-Unsigned.ipa --clobber
+          else
+            gh release create "$TAG" AnhBaoChi-iOS-Unsigned.ipa \
+              --title "Ảnh Báo Chí - Lê Tiến Dũng ($TAG)" \
+              --notes "Bản đóng gói iOS IPA (**AnhBaoChi-iOS-Unsigned.ipa**) tự động biên dịch bằng Xcode Release arm64 cho iPhone. Xem hướng dẫn ký & cài đặt bằng Sideloadly / AltStore / SideStore trong file \`SIGNING_IOS.md\`."
+          fi
+
+      - name: Write Vietnamese Build Summary
+        run: |
+          {
+            echo "## ✅ Đóng gói Ảnh Báo Chí - Lê Tiến Dũng (iOS IPA) thành công!"
+            echo ""
+            echo "- **File IPA:** \`AnhBaoChi-iOS-Unsigned.ipa\` (\`${{ steps.pkg.outputs.ipa_size }}\`)"
+            echo "- **Tải trực tiếp:** Mục **Releases** hoặc **Artifacts → AnhBaoChi-iOS-Unsigned-IPA** bên dưới."
+            echo "- **Cách cài lên iPhone:** Ký và cài bằng **Sideloadly**, **AltStore**, hoặc **SideStore** với Apple ID miễn phí (chi tiết trong \`SIGNING_IOS.md\`)."
+          } >> "$GITHUB_STEP_SUMMARY"

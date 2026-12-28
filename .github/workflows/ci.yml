@@ -1,0 +1,43 @@
+name: CI — Backend Pytest & Mobile TypeScript
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-tests:
+    name: Backend Python Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install system libs & Python deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+          pip install --upgrade pip
+          pip install -r backend/requirements.txt
+      - name: Run pytest
+        working-directory: backend
+        run: pytest -v
+
+  mobile-typecheck:
+    name: Mobile TypeScript Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        working-directory: mobile
+        run: npm install --legacy-peer-deps
+      - name: TypeScript typecheck
+        working-directory: mobile
+        run: npm run typecheck

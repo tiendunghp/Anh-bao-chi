@@ -1,5 +1,13 @@
-import React from 'react';
-import { Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
 import { useAppTheme } from '../theme/ThemeContext';
 import { ProcessingOptions } from '../types';
@@ -11,6 +19,7 @@ interface ExportSettingsSheetProps {
   apiBaseUrl: string;
   onChangeOptions: (next: ProcessingOptions) => void;
   onChangeApiBaseUrl: (url: string) => void;
+  onCheckServer: () => Promise<{ ok: boolean; message: string }>;
   onClose: () => void;
 }
 
@@ -27,9 +36,22 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
   apiBaseUrl,
   onChangeOptions,
   onChangeApiBaseUrl,
+  onCheckServer,
   onClose,
 }) => {
   const { isGlass, palette } = useAppTheme();
+  const [checking, setChecking] = useState(false);
+  const [serverNote, setServerNote] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const handleTest = async () => {
+    setChecking(true);
+    try {
+      const res = await onCheckServer();
+      setServerNote(res);
+    } finally {
+      setChecking(false);
+    }
+  };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -113,24 +135,51 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
 
           <View style={styles.block}>
             <Text style={[styles.label, { color: palette.muted }]}>
-              ĐỊA CHỈ BACKEND FASTAPI
+              ĐỊA CHỈ BACKEND FASTAPI (RAW &amp; GOOGLE DRIVE)
             </Text>
-            <TextInput
-              value={apiBaseUrl}
-              onChangeText={onChangeApiBaseUrl}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="http://192.168.1.10:8000"
-              placeholderTextColor={palette.muted}
-              style={[
-                styles.input,
-                {
-                  color: palette.text,
-                  borderColor: palette.border,
-                  backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                },
-              ]}
-            />
+            <View style={styles.apiRow}>
+              <TextInput
+                value={apiBaseUrl}
+                onChangeText={(v) => {
+                  setServerNote(null);
+                  onChangeApiBaseUrl(v);
+                }}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="http://192.168.1.10:8000"
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.input,
+                  {
+                    flex: 1,
+                    color: palette.text,
+                    borderColor: palette.border,
+                    backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                  },
+                ]}
+              />
+              <TouchableOpacity
+                disabled={checking}
+                onPress={handleTest}
+                style={[styles.testBtn, { backgroundColor: palette.accent }]}
+              >
+                {checking ? (
+                  <ActivityIndicator size="small" color={palette.accentText} />
+                ) : (
+                  <Text style={[styles.testBtnText, { color: palette.accentText }]}>Kiểm tra</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+            {serverNote && (
+              <Text
+                style={[
+                  styles.statusNote,
+                  { color: serverNote.ok ? palette.success : palette.danger },
+                ]}
+              >
+                {serverNote.message}
+              </Text>
+            )}
           </View>
 
           <View
@@ -148,6 +197,9 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
             </Text>
             <Text style={[styles.infoLine, { color: palette.muted }]}>
               • JPG chất lượng 88% (4:4:4 giữ chữ nét), bảo toàn EXIF/IPTC gốc
+            </Text>
+            <Text style={[styles.infoLine, { color: palette.muted }]}>
+              • Hỗ trợ xử lý nhanh ngay trên iPhone (JPG/HEIC) nếu chưa kết nối Server
             </Text>
           </View>
         </GlassCard>
@@ -218,12 +270,33 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  apiRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   input: {
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,
+  },
+  testBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 12,
+    minWidth: 78,
+    alignItems: 'center',
+  },
+  testBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  statusNote: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
   },
   infoBox: {
     borderWidth: 1,

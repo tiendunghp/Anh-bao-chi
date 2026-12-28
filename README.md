@@ -84,5 +84,10 @@ npm install
 npx expo start
 ```
 
-- Quét mã QR bằng **Expo Go** trên iPhone hoặc Android (hoặc build bản độc lập bằng `eas build -p ios` / `eas build -p android`).
-- Mở mục **2048px** ở góc trên bên phải app để nhập địa chỉ máy chủ Backend FastAPI (ví dụ `http://<IP-máy-chủ>:8000` hoặc domain đã deploy bằng `backend/Dockerfile`).
+- Quét mã QR bằng **Expo Go** trên iPhone hoặc Android.
+- Mở mục **2048px** ở góc trên bên phải app để nhập địa chỉ máy chủ Backend FastAPI (ví dụ `http://<IP-máy-chủ>:8000` hoặc domain đã deploy bằng `backend/Dockerfile`) và bấm **Kiểm tra**. Nếu chưa kết nối máy chủ, app vẫn hỗ trợ xử lý nhanh ảnh JPG/HEIC trực tiếp ngay trên iPhone.
+
+### 3. Tải & cài đặt file `.ipa` trực tiếp lên iPhone
+
+- File **`AnhBaoChi-iOS-Unsigned.ipa`** được đóng gói tự động bằng Xcode (Release `arm64`, nhúng sẵn `main.jsbundle` & icon iOS) thông qua GitHub Actions ([ios-ipa.yml](.github/workflows/ios-ipa.yml)).
+- Tải file `.ipa` tại mục **Releases** (hoặc **Actions → iOS Build & Package IPA → Artifacts**) và làm theo hướng dẫn ký/cài đặt bằng Apple ID miễn phí (Sideloadly / AltStore / SideStore) trong file **[SIGNING_IOS.md](SIGNING_IOS.md)**.
