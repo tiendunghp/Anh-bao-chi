@@ -1,4 +1,5 @@
 import CoreImage
+import CoreVideo
 import ExpoModulesCore
 import Foundation
 import ImageIO
@@ -26,9 +27,11 @@ struct PressProcessOptions: Record {
 }
 
 private struct DetectedRegions {
-  let faceRects: [CGRect]       // Pixel coordinates (bottom-left CI origin)
-  let lockRects: [CGRect]       // Eyes, eyebrows, nose, lips (never altered)
-  let textRects: [CGRect]       // Press banner / backdrop text rectangles
+  let faceRects: [CGRect]          // Pixel coordinates (bottom-left CI origin)
+  let lockRects: [CGRect]          // Eyes, eyebrows, nose contour, lips (never blurred/distorted)
+  let colorExcludeRects: [CGRect]  // Tight eyes, eyebrows, lips only (skin color still corrects nose & cheeks!)
+  let textRects: [CGRect]          // Press banner / backdrop text rectangles
+  let personMask: CIImage?         // Apple Neural Engine person silhouette mask (face + neck + hands + arms)
 }
 
 public class PressImageEngineModule: Module {
@@ -148,14 +151,43 @@ public class PressImageEngineModule: Module {
     let textReq = VNDetectTextRectanglesRequest()
     textReq.reportCharacterBoxes = false
 
+    var requests: [VNRequest] = [faceReq, textReq]
+    var personSegReq: Any? = nil
+    if #available(iOS 15.0, *) {
+      let seg = VNGeneratePersonSegmentationRequest()
+      seg.qualityLevel = .balanced
+      seg.outputPixelFormat = kCVPixelFormatType_OneComponent8
+      personSegReq = seg
+      requests.append(seg)
+    }
+
     do {
-      try handler.perform([faceReq, textReq])
+      try handler.perform(requests)
     } catch {
-      return DetectedRegions(faceRects: [], lockRects: [], textRects: [])
+      return DetectedRegions(faceRects: [], lockRects: [], colorExcludeRects: [], textRects: [], personMask: nil)
     }
 
     var faceRects: [CGRect] = []
     var lockRects: [CGRect] = []
+    var colorExcludeRects: [CGRect] = []
+
+    func landmarkRect(_ reg: VNFaceLandmarkRegion2D, in pxRect: CGRect, padFrac: CGFloat) -> CGRect? {
+      let pts = reg.normalizedPoints
+      guard !pts.isEmpty else { return nil }
+      var minX = CGFloat.greatestFiniteMagnitude
+      var minY = CGFloat.greatestFiniteMagnitude
+      var maxX = -CGFloat.greatestFiniteMagnitude
+      var maxY = -CGFloat.greatestFiniteMagnitude
+      for p in pts {
+        let gx = pxRect.minX + p.x * pxRect.width
+        let gy = pxRect.minY + p.y * pxRect.height
+        minX = min(minX, gx); minY = min(minY, gy)
+        maxX = max(maxX, gx); maxY = max(maxY, gy)
+      }
+      let padX = max(3.0, pxRect.width * padFrac)
+      let padY = max(3.0, pxRect.height * padFrac)
+      return CGRect(x: minX - padX, y: minY - padY, width: (maxX - minX) + padX * 2, height: (maxY - minY) + padY * 2)
+    }
 
     if let faces = faceReq.results {
       for face in faces {
@@ -163,41 +195,41 @@ public class PressImageEngineModule: Module {
         let pxRect = CGRect(x: bb.origin.x * w, y: bb.origin.y * h, width: bb.size.width * w, height: bb.size.height * h)
         faceRects.append(pxRect)
 
-        // Lock eyes, eyebrows, nose bridge, and lips strictly so facial identity never changes
-        let eyeBand = CGRect(
-          x: pxRect.minX + pxRect.width * 0.12,
-          y: pxRect.minY + pxRect.height * 0.52,
-          width: pxRect.width * 0.76,
-          height: pxRect.height * 0.26
-        )
-        let noseMouthBand = CGRect(
-          x: pxRect.minX + pxRect.width * 0.28,
-          y: pxRect.minY + pxRect.height * 0.14,
-          width: pxRect.width * 0.44,
-          height: pxRect.height * 0.40
-        )
-        lockRects.append(eyeBand)
-        lockRects.append(noseMouthBand)
-
         if let lm = face.landmarks {
-          let regions: [VNFaceLandmarkRegion2D?] = [lm.leftEye, lm.rightEye, lm.leftEyebrow, lm.rightEyebrow, lm.nose, lm.outerLips]
-          for reg in regions.compactMap({ $0 }) {
-            let pts = reg.normalizedPoints
-            guard !pts.isEmpty else { continue }
-            var minX = CGFloat.greatestFiniteMagnitude
-            var minY = CGFloat.greatestFiniteMagnitude
-            var maxX = -CGFloat.greatestFiniteMagnitude
-            var maxY = -CGFloat.greatestFiniteMagnitude
-            for p in pts {
-              let gx = pxRect.minX + p.x * pxRect.width
-              let gy = pxRect.minY + p.y * pxRect.height
-              minX = min(minX, gx); minY = min(minY, gy)
-              maxX = max(maxX, gx); maxY = max(maxY, gy)
+          // Strict non-skin features excluded from BOTH Studio color grading and smoothing (eyes, eyebrows, lips)
+          let colorProtected: [VNFaceLandmarkRegion2D?] = [lm.leftEye, lm.rightEye, lm.leftEyebrow, lm.rightEyebrow, lm.outerLips]
+          for reg in colorProtected.compactMap({ $0 }) {
+            if let r = landmarkRect(reg, in: pxRect, padFrac: 0.022) {
+              colorExcludeRects.append(r)
+              lockRects.append(r)
             }
-            let padX = max(5.0, pxRect.width * 0.035)
-            let padY = max(5.0, pxRect.height * 0.035)
-            lockRects.append(CGRect(x: minX - padX, y: minY - padY, width: (maxX - minX) + padX * 2, height: (maxY - minY) + padY * 2))
           }
+          // Nose contour excluded from blur/smoothing only — nose skin still gets Studio white-pink color grading!
+          if let nose = lm.nose, let nr = landmarkRect(nose, in: pxRect, padFrac: 0.025) {
+            lockRects.append(nr)
+          }
+        } else {
+          // Compact fallback ONLY when Vision couldn't resolve landmarks on a very small distant face
+          let leftEyeFallback = CGRect(
+            x: pxRect.minX + pxRect.width * 0.18,
+            y: pxRect.minY + pxRect.height * 0.56,
+            width: pxRect.width * 0.24,
+            height: pxRect.height * 0.14
+          )
+          let rightEyeFallback = CGRect(
+            x: pxRect.minX + pxRect.width * 0.58,
+            y: pxRect.minY + pxRect.height * 0.56,
+            width: pxRect.width * 0.24,
+            height: pxRect.height * 0.14
+          )
+          let lipsFallback = CGRect(
+            x: pxRect.minX + pxRect.width * 0.34,
+            y: pxRect.minY + pxRect.height * 0.16,
+            width: pxRect.width * 0.32,
+            height: pxRect.height * 0.14
+          )
+          colorExcludeRects.append(contentsOf: [leftEyeFallback, rightEyeFallback, lipsFallback])
+          lockRects.append(contentsOf: [leftEyeFallback, rightEyeFallback, lipsFallback])
         }
       }
     }
@@ -218,7 +250,25 @@ public class PressImageEngineModule: Module {
       }
     }
 
-    return DetectedRegions(faceRects: faceRects, lockRects: lockRects, textRects: textRects)
+    var personMask: CIImage? = nil
+    if #available(iOS 15.0, *),
+       let seg = personSegReq as? VNGeneratePersonSegmentationRequest,
+       let pb = seg.results?.first?.pixelBuffer {
+      let rawMask = CIImage(cvPixelBuffer: pb)
+      let sx = w / max(1.0, rawMask.extent.width)
+      let sy = h / max(1.0, rawMask.extent.height)
+      personMask = rawMask
+        .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        .cropped(to: image.extent)
+    }
+
+    return DetectedRegions(
+      faceRects: faceRects,
+      lockRects: lockRects,
+      colorExcludeRects: colorExcludeRects,
+      textRects: textRects,
+      personMask: personMask
+    )
   }
 
   private func detectHorizonDegrees(in image: CIImage, maxDeg: Double = 4.8) -> Double {
@@ -477,104 +527,279 @@ public class PressImageEngineModule: Module {
     return current
   }
 
-  /// Measure average RGB (0..1) inside the primary face skin region to adaptively neutralize yellow or excessive red casts.
-  private func measureFaceAverageRGB(of image: CIImage, faceRects: [CGRect]) -> (r: Double, g: Double, b: Double) {
-    guard let mainFace = faceRects.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) else {
-      return (0.65, 0.52, 0.45)
-    }
-    let sampleRect = mainFace.insetBy(dx: mainFace.width * 0.22, dy: mainFace.height * 0.22).intersection(image.extent)
-    guard !sampleRect.isEmpty else { return (0.65, 0.52, 0.45) }
+  // MARK: - Studio White-Pink Skin Color Grading (CIELAB 3D LUT) & Silky Smoothing
 
-    let avg = image.applyingFilter("CIAreaAverage", parameters: [
-      kCIInputExtentKey: CIVector(cgRect: sampleRect)
-    ])
-    var bitmap = [UInt8](repeating: 0, count: 4)
-    ciContext.render(
-      avg,
-      toBitmap: &bitmap,
-      rowBytes: 4,
-      bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-      format: .RGBA8,
-      colorSpace: srgbSpace
-    )
-    return (Double(bitmap[0]) / 255.0, Double(bitmap[1]) / 255.0, Double(bitmap[2]) / 255.0)
+  private func srgbToLinear(_ c: Double) -> Double {
+    return c <= 0.04045 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
   }
 
-  /// Canon-style white-pink smooth skin ("Mịn da", default 100%):
-  /// - Smooths blemishes & uneven texture inside skin mask while strictly locking eyes, eyebrows, nose, lips & text.
-  /// - Actively detects & removes yellow cast (da vàng) and excess red/flushed cast (da đỏ) -> clean bright white-pink skin (da trắng hồng).
-  private func applyCanonSkinSmoothing(image: CIImage, opts: PressProcessOptions, regions: DetectedRegions) -> CIImage {
-    let level = max(0.0, min(100.0, opts.skinSmooth)) / 100.0
-    guard level > 0.01, !regions.faceRects.isEmpty else { return image }
+  private func linearToSrgb(_ c: Double) -> Double {
+    let clamped = max(0.0, min(1.0, c))
+    return clamped <= 0.0031308 ? (12.92 * clamped) : (1.055 * pow(clamped, 1.0 / 2.4) - 0.055)
+  }
 
-    let feather = max(10.0, min(image.extent.width, image.extent.height) * 0.015)
-    guard let skinMask = buildMaskCIImage(
-      size: image.extent.size,
-      includeRects: regions.faceRects,
-      excludeRects: regions.lockRects + regions.textRects,
-      ovalInclude: true,
-      feather: feather
-    ) else {
-      return image
+  private func rgbToLab(r: Double, g: Double, b: Double) -> (L: Double, a: Double, b: Double) {
+    let rl = srgbToLinear(r)
+    let gl = srgbToLinear(g)
+    let bl = srgbToLinear(b)
+    let x = (rl * 0.4124564 + gl * 0.3575761 + bl * 0.1804375) / 0.95047
+    let y = (rl * 0.2126729 + gl * 0.7151522 + bl * 0.0721750)
+    let z = (rl * 0.0193339 + gl * 0.1191920 + bl * 0.9503041) / 1.08883
+    let fx = x > 0.008856 ? pow(x, 1.0 / 3.0) : (7.787 * x + 16.0 / 116.0)
+    let fy = y > 0.008856 ? pow(y, 1.0 / 3.0) : (7.787 * y + 16.0 / 116.0)
+    let fz = z > 0.008856 ? pow(z, 1.0 / 3.0) : (7.787 * z + 16.0 / 116.0)
+    return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+  }
+
+  private func labToRgb(L: Double, a: Double, b: Double) -> (r: Double, g: Double, b: Double) {
+    let fy = (L + 16.0) / 116.0
+    let fx = a / 500.0 + fy
+    let fz = fy - b / 200.0
+    let fx3 = fx * fx * fx
+    let fy3 = fy * fy * fy
+    let fz3 = fz * fz * fz
+    let x = 0.95047 * (fx3 > 0.008856 ? fx3 : (fx - 16.0 / 116.0) / 7.787)
+    let y = (fy3 > 0.008856 ? fy3 : (fy - 16.0 / 116.0) / 7.787)
+    let z = 1.08883 * (fz3 > 0.008856 ? fz3 : (fz - 16.0 / 116.0) / 7.787)
+    let rl =  3.2404542 * x - 1.5371385 * y - 0.4985314 * z
+    let gl = -0.9692660 * x + 1.8760108 * y + 0.0415560 * z
+    let bl =  0.0556434 * x - 0.2040259 * y + 1.0572252 * z
+    return (linearToSrgb(rl), linearToSrgb(gl), linearToSrgb(bl))
+  }
+
+  private func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+    let t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+  }
+
+  private func studioSkinWeight(r: Double, g: Double, b: Double) -> Double {
+    let mx = max(r, max(g, b))
+    let mn = min(r, min(g, b))
+    let d = mx - mn
+    let s = mx > 1e-6 ? (d / mx) : 0.0
+    var h = 0.0
+    if d > 1e-6 {
+      if mx == r {
+        var seg = ((g - b) / d).truncatingRemainder(dividingBy: 6.0)
+        if seg < 0 { seg += 6.0 }
+        h = 60.0 * seg
+      } else if mx == g {
+        h = 60.0 * (((b - r) / d) + 2.0)
+      } else {
+        h = 60.0 * (((r - g) / d) + 4.0)
+      }
+    }
+    let hSigned = h > 180.0 ? (h - 360.0) : h
+    // Covers red-flushed skin (-16..0), natural peach/pink (0..26), and heavy indoor yellow tungsten (26..52)
+    let wH = smoothstep(-16.0, -4.0, hSigned) * (1.0 - smoothstep(44.0, 58.0, hSigned))
+    // Protect neutral white shirts (S<0.05) and ultra-vivid red flags/gold stars (S>0.70)
+    let wS = smoothstep(0.05, 0.14, s) * (1.0 - smoothstep(0.68, 0.84, s))
+    // Protect black hair/suits and blown specular highlights
+    let wV = smoothstep(0.15, 0.28, mx) * (1.0 - smoothstep(0.96, 1.0, mx))
+    // All human skin (yellow, red, or rosy) has R > B
+    let wRB = smoothstep(0.01, 0.05, r - b)
+    return wH * wS * wV * wRB
+  }
+
+  /// Transform any skin pixel from yellow/orange or flushed-red into clean luminous Studio White-Pink (trắng hồng Studio).
+  private func transformToStudioSkin(r: Double, g: Double, b: Double, level: Double) -> (r: Double, g: Double, b: Double) {
+    let w = studioSkinWeight(r: r, g: g, b: b) * level
+    if w < 1e-4 {
+      return (r, g, b)
+    }
+    let lab = rgbToLab(r: r, g: g, b: b)
+
+    // 1. Strongly eliminate yellow cast (da vàng): pull LAB b* down to clean porcelain studio tone (+5.0)
+    let targetB = 5.0
+    let bNew: Double
+    if lab.b > targetB {
+      bNew = targetB + (lab.b - targetB) * (1.0 - 0.86 * w)
+    } else {
+      bNew = lab.b + (targetB - lab.b) * (0.25 * w)
     }
 
-    // 1. Analyze face color cast to detect yellow skin (high G relative to B) or overly red skin (R >> G)
-    let skinAvg = measureFaceAverageRGB(of: image, faceRects: regions.faceRects)
-    // Yellow cast metric: warm yellow/green tungsten light pushes G high while B drops far below G
-    let yellowExcess = max(0.0, min(0.25, (skinAvg.g - skinAvg.b) - 0.04))
-    // Red/flushed cast metric: sunburn or stage red light pushes R much higher than G
-    let redExcess = max(0.0, min(0.25, (skinAvg.r - skinAvg.g) - 0.10))
+    // 2. Strongly eliminate excess red (da đỏ) while maintaining a delicate rosy Studio pink blush (a* = +11.2)
+    let targetA = 11.2
+    let aNew: Double
+    if lab.a > targetA {
+      aNew = targetA + (lab.a - targetA) * (1.0 - 0.84 * w)
+    } else {
+      aNew = lab.a + (targetA - lab.a) * (0.60 * w)
+    }
 
-    // 2. Clean skin smoothing (silky portrait polish while preserving face contour)
-    let sigma = 3.6 + level * 3.2
-    var canonSkin = image
-      .clampedToExtent()
-      .applyingGaussianBlur(sigma: sigma)
-      .cropped(to: image.extent)
+    // 3. Softbox Studio key-light luminance lift (bright airy white-pink without blowing highlights)
+    let headroom = max(0.0, (93.0 - lab.L) / 34.0)
+    let lBoost = min(15.0, 12.5 * headroom) * w
+    let lNew = min(94.0, lab.L + lBoost)
 
-    // 3. De-saturate harsh yellow/red cast slightly on skin before lifting into clean white-pink
-    let castPenalty = (yellowExcess + redExcess) * 0.75
-    let skinSat = max(0.76, 1.0 - (0.08 + castPenalty) * level)
-    let skinBright = (0.042 + 0.03 * level) * level
-    canonSkin = canonSkin.applyingFilter("CIColorControls", parameters: [
-      "inputSaturation": skinSat,
-      "inputBrightness": skinBright,
-      "inputContrast": 0.98
-    ]).cropped(to: image.extent)
+    return labToRgb(L: lNew, a: aNew, b: bNew)
+  }
 
-    // 4. Adaptive Anti-Yellow & Anti-Red matrix -> bright white-pink Canon skin (da trắng hồng)
-    //    - If yellowExcess > 0: cut yellow-green G slightly & lift cool-clean B
-    //    - If redExcess > 0: pull back harsh R while lifting clean G & B
-    //    - Always add soft rosy-white luminance lift (R slightly > B >= G)
-    let rGain = 1.0 + (0.048 - redExcess * 0.42) * level
-    let gGain = 1.0 + (0.024 - yellowExcess * 0.28 + redExcess * 0.16) * level
-    let bGain = 1.0 + (0.056 + yellowExcess * 0.52 + redExcess * 0.24) * level
+  /// Build a 33x33x33 sRGB 3D Color Cube for ultra-fast Apple GPU Studio White-Pink skin grading.
+  private func buildStudioSkinCubeData(dim: Int = 33, level: Double) -> Data {
+    var cube = [Float](repeating: 0, count: dim * dim * dim * 4)
+    let denom = Double(dim - 1)
+    var offset = 0
+    for bIdx in 0..<dim {
+      let b = Double(bIdx) / denom
+      for gIdx in 0..<dim {
+        let g = Double(gIdx) / denom
+        for rIdx in 0..<dim {
+          let r = Double(rIdx) / denom
+          let out = transformToStudioSkin(r: r, g: g, b: b, level: level)
+          cube[offset] = Float(out.r)
+          cube[offset + 1] = Float(out.g)
+          cube[offset + 2] = Float(out.b)
+          cube[offset + 3] = 1.0
+          offset += 4
+        }
+      }
+    }
+    return cube.withUnsafeBufferPointer { Data(buffer: $0) }
+  }
 
-    let rBias = (0.026 - redExcess * 0.08) * level
-    let gBias = (0.018 - yellowExcess * 0.05) * level
-    let bBias = (0.024 + yellowExcess * 0.09) * level
+  /// Build an inverse exclusion mask: 1.0 everywhere EXCEPT excludeRects (0.0), lightly feathered.
+  private func buildKeepMaskCIImage(size: CGSize, excludeRects: [CGRect], feather: CGFloat) -> CIImage? {
+    guard !excludeRects.isEmpty else { return nil }
+    let intW = max(1, Int(size.width))
+    let intH = max(1, Int(size.height))
+    let graySpace = CGColorSpaceCreateDeviceGray()
+    guard let ctx = CGContext(
+      data: nil,
+      width: intW,
+      height: intH,
+      bitsPerComponent: 8,
+      bytesPerRow: intW,
+      space: graySpace,
+      bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else { return nil }
 
-    canonSkin = canonSkin.applyingFilter("CIColorMatrix", parameters: [
-      "inputRVector": CIVector(x: CGFloat(rGain), y: 0, z: 0, w: 0),
-      "inputGVector": CIVector(x: 0, y: CGFloat(gGain), z: 0, w: 0),
-      "inputBVector": CIVector(x: 0, y: 0, z: CGFloat(bGain), w: 0),
-      "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-      "inputBiasVector": CIVector(x: CGFloat(rBias), y: CGFloat(gBias), z: CGFloat(bBias), w: 0)
-    ]).cropped(to: image.extent)
+    ctx.setFillColor(gray: 1.0, alpha: 1.0)
+    ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height))
 
-    // Blend cleanly up to 62% at skinSmooth=100% strictly inside smoothable skin (eyes/eyebrows/nose/lips/text locked 100%)
-    let strength = CGFloat(level * 0.62)
-    let scaledMask = skinMask.applyingFilter("CIColorMatrix", parameters: [
-      "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
-      "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),
-      "inputBVector": CIVector(x: 0, y: 0, z: strength, w: 0),
-      "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
-    ])
+    ctx.setFillColor(gray: 0.0, alpha: 1.0)
+    for ex in excludeRects {
+      ctx.fill(ex)
+    }
 
-    return canonSkin.applyingFilter("CIBlendWithMask", parameters: [
-      kCIInputBackgroundImageKey: image,
-      kCIInputMaskImageKey: scaledMask
-    ]).cropped(to: image.extent)
+    guard let cgMask = ctx.makeImage() else { return nil }
+    let ciMask = CIImage(cgImage: cgMask)
+    if feather > 0 {
+      return ciMask
+        .clampedToExtent()
+        .applyingGaussianBlur(sigma: Double(feather))
+        .cropped(to: CGRect(origin: .zero, size: size))
+    }
+    return ciMask
+  }
+
+  /// Studio White-Pink Skin Engine ("Mịn da", default 100%):
+  /// - Stage 1 (Studio Color Grading): Uses Apple Vision Person Segmentation + 33x33x33 CIELAB 3D LUT to completely
+  ///   eliminate yellow (da vàng) and red/flushed (da đỏ) casts across face, nose, neck & hands -> porcelain white-pink
+  ///   like a Studio portrait, while protecting eyes, eyebrows, lips, banners, flags & background walls.
+  /// - Stage 2 (Studio Silky Smoothing): Softly polishes skin blemishes inside face/neck while keeping eyes, eyebrows,
+  ///   nose contour, lips and banner text 100% crisp.
+  private func applyCanonSkinSmoothing(image: CIImage, opts: PressProcessOptions, regions: DetectedRegions) -> CIImage {
+    let level = max(0.0, min(100.0, opts.skinSmooth)) / 100.0
+    guard level > 0.01 else { return image }
+    guard regions.personMask != nil || !regions.faceRects.isEmpty else { return image }
+
+    let extent = image.extent
+    let size = extent.size
+
+    // --- STAGE 1: STUDIO WHITE-PINK COLOR GRADING (KHỬ DA VÀNG & DA ĐỎ -> TRẮNG HỒNG STUDIO) ---
+    let dim = 33
+    let cubeData = buildStudioSkinCubeData(dim: dim, level: level)
+    let studioGraded = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+      "inputCubeDimension": dim,
+      "inputCubeData": cubeData,
+      "inputColorSpace": srgbSpace
+    ]).cropped(to: extent)
+
+    // Expanded face + neck ovals as safety net alongside full-body Vision person segmentation
+    let faceNeckRects: [CGRect] = regions.faceRects.map { r in
+      CGRect(
+        x: r.minX - r.width * 0.14,
+        y: max(0, r.minY - r.height * 0.45),
+        width: r.width * 1.28,
+        height: r.height * 1.62
+      )
+    }
+    let faceFeather = max(8.0, min(size.width, size.height) * 0.012)
+    let faceNeckMask = buildMaskCIImage(
+      size: size,
+      includeRects: faceNeckRects,
+      excludeRects: [],
+      ovalInclude: true,
+      feather: faceFeather
+    )
+
+    var colorZoneMask: CIImage? = regions.personMask
+    if let pm = colorZoneMask, let fm = faceNeckMask {
+      colorZoneMask = pm.applyingFilter("CIMaximumCompositing", parameters: [
+        kCIInputBackgroundImageKey: fm
+      ]).cropped(to: extent)
+    } else if colorZoneMask == nil {
+      colorZoneMask = faceNeckMask
+    }
+
+    if let zone = colorZoneMask {
+      let protectedFromColor = regions.colorExcludeRects + regions.textRects
+      let finalColorMask: CIImage
+      if let keepMask = buildKeepMaskCIImage(size: size, excludeRects: protectedFromColor, feather: 3.0) {
+        finalColorMask = zone.applyingFilter("CIMultiplyCompositing", parameters: [
+          kCIInputBackgroundImageKey: keepMask
+        ]).cropped(to: extent)
+      } else {
+        finalColorMask = zone
+      }
+
+      // Blend full Studio White-Pink color correction strictly inside person skin (never touches beige walls/podiums/eyes/lips/text)
+      var current = studioGraded.applyingFilter("CIBlendWithMask", parameters: [
+        kCIInputBackgroundImageKey: image,
+        kCIInputMaskImageKey: finalColorMask
+      ]).cropped(to: extent)
+
+      // --- STAGE 2: STUDIO SILKY SKIN SMOOTHING (GIỮ VÂN DA & KHÓA NÉT MẮT/MÔI/MŨI/CHỮ) ---
+      if !regions.faceRects.isEmpty {
+        let smoothFeather = max(8.0, min(size.width, size.height) * 0.013)
+        if let smoothMask = buildMaskCIImage(
+          size: size,
+          includeRects: faceNeckRects,
+          excludeRects: regions.lockRects + regions.textRects,
+          ovalInclude: true,
+          feather: smoothFeather
+        ) {
+          let sigma = 2.6 + level * 2.5
+          let silky = current
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: sigma)
+            .cropped(to: extent)
+            .applyingFilter("CIColorControls", parameters: [
+              "inputSaturation": 1.0,
+              "inputBrightness": 0.012 * level,
+              "inputContrast": 0.99
+            ]).cropped(to: extent)
+
+          let smoothStrength = CGFloat(level * 0.44)
+          let scaledSmoothMask = smoothMask.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: smoothStrength, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: smoothStrength, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: smoothStrength, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
+          ])
+
+          current = silky.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: current,
+            kCIInputMaskImageKey: scaledSmoothMask
+          ]).cropped(to: extent)
+        }
+      }
+
+      return current
+    }
+
+    return image
   }
 
   private func resizeIfNeeded(image: CIImage, longEdge: Int) -> CIImage {

@@ -176,7 +176,7 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
             <View style={{ flex: 1 }}>
               <Text style={[styles.controlLabel, { color: palette.text }]}>Mịn da</Text>
               <Text style={[styles.controlHint, { color: palette.muted }]}>
-                Da trắng hồng kiểu Canon • Tự khử da vàng, đỏ • Khóa mắt/mũi/miệng
+                Da trắng hồng Studio • Khử triệt để da vàng, đỏ • Khóa mắt/môi/chữ
               </Text>
             </View>
             <Text style={[styles.sliderVal, { color: palette.text }]}>{options.skin_smooth}%</Text>
