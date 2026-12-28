@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -20,6 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   isNativePressEngineAvailable,
   processImageOnDevice,
+  shareFilesNative,
 } from '../../modules/press-image-engine';
 import { BatchQueueGrid } from '../components/BatchQueueGrid';
 import { BeforeAfterModal } from '../components/BeforeAfterModal';
@@ -443,20 +445,29 @@ export const MainScreen: React.FC = () => {
       const useNativeSwift = isNativePressEngineAvailable();
       let doneCount = 0;
       let uploadedCount = 0;
+      const totalFiles = workingItems.filter((w) => Boolean(w.uri)).length;
+      let fileIdx = 0;
 
       for (const item of workingItems) {
         if (!item.uri) continue;
+        fileIdx += 1;
 
         setQueue((prev) =>
           prev.map((q) =>
             q.localId === item.localId
-              ? { ...q, status: 'processing', stepLabel: 'Cân thẳng & sáng/màu...', progress: 40 }
+              ? { ...q, status: 'processing', stepLabel: 'Cân thẳng, sáng & da...', progress: 40 }
               : q,
           ),
         );
 
         const stem = item.name.replace(/\.[^.]+$/, '');
-        const outFilename = `${options.file_prefix.trim()}${stem}_sRGB.jpg`;
+        const renameBase = options.rename_base.trim().replace(/[\\/:*?"<>|]/g, '_');
+        const prefix = options.file_prefix.trim().replace(/[\\/:*?"<>|]/g, '_');
+        const outFilename = renameBase
+          ? totalFiles > 1
+            ? `${renameBase}_${String(fileIdx).padStart(3, '0')}.jpg`
+            : `${renameBase}.jpg`
+          : `${prefix}${stem}.jpg`;
 
         try {
           let outUri = '';
@@ -469,6 +480,7 @@ export const MainScreen: React.FC = () => {
             const res = await processImageOnDevice(item.uri, {
               preset: options.preset,
               autoStraighten: options.auto_straighten,
+              autoLight: options.auto_light,
               colorAdjust: options.color_adjust,
               denoiseSharpen: options.denoise_sharpen,
               skinSmooth: options.skin_smooth,
@@ -489,7 +501,6 @@ export const MainScreen: React.FC = () => {
             facesLocked = res.facesLocked;
             textRegionsLocked = res.textRegionsLocked;
           } else {
-            // Fallback for Expo Go / non-iOS simulator where custom Swift module isn't linked
             const actions: ImageManipulator.Action[] = options.long_edge
               ? [{ resize: { width: options.long_edge } }]
               : [];
@@ -529,7 +540,7 @@ export const MainScreen: React.FC = () => {
                 ? {
                     ...q,
                     status: 'done',
-                    stepLabel: driveWebLink ? 'Đã lên Drive ✓' : 'Hoàn tất sRGB ✓',
+                    stepLabel: driveWebLink ? 'Đã lên Drive ✓' : 'Hoàn tất ✓',
                     progress: 100,
                     afterUrl: outUri,
                     outputFilename: outFilename,
@@ -562,14 +573,79 @@ export const MainScreen: React.FC = () => {
       Alert.alert(
         'Hoàn tất xử lý ✅',
         uploadedCount > 0
-          ? `Đã cân chỉnh & xuất ${doneCount} ảnh JPG sRGB, đẩy ${uploadedCount} ảnh lên Google Drive (${activeFolder?.name}). Chạm ảnh để kiểm tra Before/After.`
-          : `Đã cân chỉnh & xuất ${doneCount} ảnh JPG sRGB ngay trên iPhone. Chạm vào ảnh để so sánh Before/After và lưu về Album.`,
+          ? `Đã chỉnh xong ${doneCount} ảnh và đẩy ${uploadedCount} ảnh lên Google Drive (${activeFolder?.name}). Chạm ảnh để kiểm tra Before/After.`
+          : `Đã chỉnh xong ${doneCount} ảnh trên iPhone. Bấm "Chia sẻ sang Drive / Zalo" ở dưới hoặc chạm vào ảnh để xem Before/After.`,
       );
     } catch (err) {
       setIsProcessing(false);
       Alert.alert(
         'Lỗi xử lý hàng loạt',
         err instanceof Error ? err.message : 'Không thể hoàn tất quá trình xử lý.',
+      );
+    }
+  };
+
+  // ---- Rename an already-processed output file cleanly (updates local path for Share Sheet / Drive) ----
+  const handleRenameOutput = async (localId: string, newFilename: string) => {
+    const targetItem = queue.find((q) => q.localId === localId);
+    if (!targetItem) return;
+
+    let updatedAfterUrl = targetItem.afterUrl;
+    if (targetItem.afterUrl && targetItem.afterUrl.startsWith('file://')) {
+      try {
+        const lastSlash = targetItem.afterUrl.lastIndexOf('/');
+        const dirUri = targetItem.afterUrl.slice(0, lastSlash + 1);
+        const destUri = `${dirUri}${newFilename}`;
+        if (destUri !== targetItem.afterUrl) {
+          await FileSystem.moveAsync({ from: targetItem.afterUrl, to: destUri });
+          updatedAfterUrl = destUri;
+        }
+      } catch {
+        // Keep existing file URI if rename on filesystem fails
+      }
+    }
+
+    setQueue((prev) =>
+      prev.map((q) =>
+        q.localId === localId
+          ? { ...q, outputFilename: newFilename, afterUrl: updatedAfterUrl }
+          : q,
+      ),
+    );
+    setCompareItem((prev) =>
+      prev && prev.localId === localId
+        ? { ...prev, outputFilename: newFilename, afterUrl: updatedAfterUrl }
+        : prev,
+    );
+  };
+
+  // ---- Direct Batch Share via iOS Share Sheet (Google Drive app / Zalo / AirDrop / Files) ----
+  const handleShareAllViaSheet = async () => {
+    const doneItems = queue.filter((q) => q.status === 'done' && q.afterUrl);
+    if (!doneItems.length) return;
+    try {
+      const localUris: string[] = [];
+      for (const item of doneItems) {
+        const src = item.afterUrl!;
+        if (src.startsWith('http://') || src.startsWith('https://')) {
+          const fname = item.outputFilename || `${item.name.replace(/\.[^.]+$/, '')}.jpg`;
+          const target = `${FileSystem.cacheDirectory}${fname}`;
+          const dl = await FileSystem.downloadAsync(src, target);
+          localUris.push(dl.uri);
+        } else {
+          localUris.push(src);
+        }
+      }
+
+      if (isNativePressEngineAvailable()) {
+        await shareFilesNative(localUris);
+      } else if (localUris[0]) {
+        await Share.share({ url: localUris[0] });
+      }
+    } catch (err) {
+      Alert.alert(
+        'Lỗi mở bảng chia sẻ iOS',
+        err instanceof Error ? err.message : 'Không thể chia sẻ ảnh.',
       );
     }
   };
@@ -896,19 +972,39 @@ export const MainScreen: React.FC = () => {
 
           {/* STICKY BOTTOM CTA IN THUMB ZONE */}
           <GlassCard borderRadius={22} intensity={52} style={styles.bottomBar}>
-            <TouchableOpacity
-              disabled={ctaDisabled}
-              onPress={handleStartBatch}
-              style={[
-                styles.ctaBtn,
-                {
-                  backgroundColor: palette.accent,
-                  opacity: ctaDisabled ? 0.45 : 1,
-                },
-              ]}
-            >
-              <Text style={[styles.ctaText, { color: palette.accentText }]}>{ctaLabel}</Text>
-            </TouchableOpacity>
+            <View style={{ gap: 8 }}>
+              {queue.some((q) => q.status === 'done' && q.afterUrl) && !isProcessing && (
+                <TouchableOpacity
+                  onPress={handleShareAllViaSheet}
+                  style={[
+                    styles.shareAllBtn,
+                    {
+                      backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                      borderColor: palette.accent,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.shareAllText, { color: palette.accent }]}>
+                    📤 Chia sẻ trực tiếp sang Google Drive / Zalo (
+                    {queue.filter((q) => q.status === 'done' && q.afterUrl).length} ảnh)
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                disabled={ctaDisabled}
+                onPress={handleStartBatch}
+                style={[
+                  styles.ctaBtn,
+                  {
+                    backgroundColor: palette.accent,
+                    opacity: ctaDisabled ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.ctaText, { color: palette.accentText }]}>{ctaLabel}</Text>
+              </TouchableOpacity>
+            </View>
           </GlassCard>
         </View>
       </SafeAreaView>
@@ -954,6 +1050,8 @@ export const MainScreen: React.FC = () => {
       <BeforeAfterModal
         visible={Boolean(compareItem)}
         item={compareItem}
+        publicFolderLink={activeFolder?.is_public ? activeFolder.web_view_link : null}
+        onRenameOutput={handleRenameOutput}
         onClose={() => setCompareItem(null)}
       />
     </View>
@@ -1024,6 +1122,18 @@ const styles = StyleSheet.create({
   bottomBar: {
     padding: 8,
     marginTop: 6,
+  },
+  shareAllBtn: {
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareAllText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   ctaBtn: {
     paddingVertical: 14,

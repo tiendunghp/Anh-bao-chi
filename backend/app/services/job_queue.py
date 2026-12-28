@@ -212,7 +212,7 @@ class JobQueueService:
         out_dir = settings.outputs_dir / job_id
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        for item in job.items:
+        for idx, item in enumerate(job.items, start=1):
             src_path = file_map.get(item.id)
             if not src_path or not src_path.exists():
                 with self._lock:
@@ -230,7 +230,11 @@ class JobQueueService:
 
             stem = Path(item.original_filename).stem
             prefix = job.options.file_prefix.strip()
-            out_filename = f"{prefix}{stem}_sRGB.jpg"
+            rename_base = job.options.rename_base.strip()
+            if rename_base:
+                out_filename = f"{rename_base}_{idx:03d}.jpg" if len(job.items) > 1 else f"{rename_base}.jpg"
+            else:
+                out_filename = f"{prefix}{stem}.jpg"
             out_path = out_dir / f"{item.id}_{out_filename}"
 
             def on_progress(label: str, pct: int, _item: JobItem = item) -> None:

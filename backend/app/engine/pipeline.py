@@ -44,33 +44,39 @@ def _gentle_auto_white_balance(rgb: np.ndarray, strength: float = 0.35) -> np.nd
 
 def _recover_light_and_contrast(rgb: np.ndarray, preset: PresetName) -> np.ndarray:
     """
-    LAB-space shadow/highlight recovery using gentle CLAHE + highlight-safe tone curve.
-    Keeps highlights from blowing out while lifting muddy indoor/backlit shadows.
+    Balanced Auto-Light (Shadows ↑, Highlights ↓) in LAB luminance space:
+    lifts dark shadow regions cleanly while pulling back blown bright highlights.
     """
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
     l_chan, a_chan, b_chan = cv2.split(lab)
 
     if preset == PresetName.lowlight:
         clip_limit = 2.4
-        shadow_lift = 0.22
+        shadow_lift = 0.28
+        highlight_pull = 0.14
         blend = 0.72
     elif preset == PresetName.portrait:
-        clip_limit = 1.5
-        shadow_lift = 0.12
-        blend = 0.55
+        clip_limit = 1.6
+        shadow_lift = 0.18
+        highlight_pull = 0.12
+        blend = 0.56
     else:  # standard
-        clip_limit = 1.9
-        shadow_lift = 0.15
+        clip_limit = 2.0
+        shadow_lift = 0.22
+        highlight_pull = 0.16
         blend = 0.65
 
     clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=(8, 8))
     l_clahe = clahe.apply(l_chan)
     l_mix = cv2.addWeighted(l_chan, 1.0 - blend, l_clahe, blend, 0).astype(np.float32) / 255.0
 
-    # Shadow lift that tapers smoothly to 0 in bright highlights
-    l_lifted = l_mix + shadow_lift * (1.0 - l_mix) ** 2.2 * l_mix * 2.4
-    # Gentle journalistic micro-contrast S-curve
-    l_out = np.clip(l_lifted + 0.04 * np.sin(2.0 * np.pi * (l_lifted - 0.5)), 0.0, 1.0)
+    # Shadows ↑ (smooth lift on dark regions, tapers to 0 in highlights)
+    l_balanced = l_mix + shadow_lift * ((1.0 - l_mix) ** 2.1) * (l_mix * 2.5)
+    # Highlights ↓ (smooth compression on overly bright/blown regions > 0.68)
+    over_hi = np.clip((l_balanced - 0.68) / 0.32, 0.0, 1.0)
+    l_balanced = l_balanced - highlight_pull * (over_hi ** 1.6) * 0.45
+
+    l_out = np.clip(l_balanced, 0.0, 1.0)
     l_u8 = np.clip(l_out * 255.0, 0, 255).astype(np.uint8)
 
     merged = cv2.merge([l_u8, a_chan, b_chan])
@@ -79,7 +85,7 @@ def _recover_light_and_contrast(rgb: np.ndarray, preset: PresetName) -> np.ndarr
 
 def _apply_vibrance_color_boost(rgb: np.ndarray, color_adjust: int, skin_mask: np.ndarray) -> np.ndarray:
     """
-    Selective Vibrance (0-100%, default 20%): boosts richness in clothing, flags, and backdrops
+    Selective Vibrance (0-100%, default 10%): boosts richness in clothing, flags, and backdrops
     while dampening saturation gain on skin tones so portraits remain natural and journalistic.
     """
     if color_adjust <= 0:
@@ -89,11 +95,9 @@ def _apply_vibrance_color_boost(rgb: np.ndarray, color_adjust: int, skin_mask: n
     h, s, v = cv2.split(hsv)
     s_norm = s / 255.0
 
-    # Higher boost on moderately saturated pixels, lower boost on already-saturated pixels
     strength = (color_adjust / 100.0) * 0.55
     vibrance_gain = 1.0 + strength * (1.0 - 0.65 * s_norm)
 
-    # Protect skin regions from over-saturation (only 35% of boost applies to skin)
     skin_damp = 1.0 - 0.65 * skin_mask
     effective_gain = 1.0 + (vibrance_gain - 1.0) * skin_damp
 
@@ -108,31 +112,24 @@ def _denoise_and_selective_sharpen(
     masks: ProtectionMasks,
 ) -> np.ndarray:
     """
-    Edge-preserving denoise + halo-free selective sharpening.
-    Strictly skips heavy denoising over detected banner text and locked facial features (eyes/mouth),
-    while giving text & eyes crisp natural clarity.
+    Edge-preserving denoise + halo-free selective sharpening (default 80%).
+    Strictly skips heavy denoising over detected banner text and locked facial features (eyes/mouth).
     """
     if denoise_sharpen <= 0:
         return rgb
 
     level = denoise_sharpen / 100.0
-    # Edge-preserving bilateral filter (fast, crisp edges, zero hallucinations)
     sigma_color = 12.0 + level * 36.0
     sigma_space = 4.0 + level * 6.0
     denoised = cv2.bilateralFilter(rgb, d=7, sigmaColor=sigma_color, sigmaSpace=sigma_space)
 
-    # Protect text and identity features from denoise smoothing
     protect = np.clip(np.maximum(masks.text_mask, masks.identity_lock_mask), 0.0, 1.0)[..., None]
     blend_denoise = (0.30 + 0.65 * level) * (1.0 - protect)
     base = np.clip(rgb.astype(np.float32) * (1.0 - blend_denoise) + denoised.astype(np.float32) * blend_denoise, 0, 255)
 
-    # Selective Unsharp Mask (radius ~1.1px) for crisp press clarity without white halos
     gaussian = cv2.GaussianBlur(base, (0, 0), sigmaX=1.1)
-    detail = base - gaussian
-    # Clamp detail to avoid halo rings on high-contrast banner letters
-    detail = np.clip(detail, -28.0, 28.0)
+    detail = np.clip(base - gaussian, -28.0, 28.0)
 
-    # Slightly stronger crispness on text & locked facial features; gentler on smooth skin
     sharp_amount = (0.28 + 0.55 * level) * (1.0 + 0.30 * protect - 0.45 * masks.skin_mask[..., None])
     sharpened = np.clip(base + detail * sharp_amount, 0, 255).astype(np.uint8)
     return sharpened
@@ -144,28 +141,33 @@ def _frequency_separation_skin_smooth(
     masks: ProtectionMasks,
 ) -> np.ndarray:
     """
-    Texture-preserving subtle skin smoothing using Frequency Separation.
-    Smooths only low-frequency uneven tone/blemishes inside skin_mask while restoring >=72%
-    of high-frequency pore texture and strictly locking eyes/nose/mouth via identity_lock_mask.
+    Canon-style bright, rosy, smooth skin ("Mịn da", default 80%) using Frequency Separation
+    inside skin_mask while strictly locking eyes/eyebrows/nose/mouth via identity_lock_mask.
     """
     if skin_smooth <= 0 or not np.any(masks.skin_mask > 0.02):
         return rgb
 
-    strength = (skin_smooth / 100.0) * 0.58  # Capped so 100% still looks natural, never plastic
+    level = skin_smooth / 100.0
+    strength = level * 0.68
     img_f = rgb.astype(np.float32)
 
-    # Separate into low-frequency tone and high-frequency natural skin grain/pores
-    low_freq = cv2.GaussianBlur(img_f, (0, 0), sigmaX=5.5)
+    low_freq = cv2.GaussianBlur(img_f, (0, 0), sigmaX=5.8)
     high_freq = img_f - low_freq
 
-    # Smooth only the low-frequency layer
-    low_smoothed = cv2.bilateralFilter(low_freq.astype(np.uint8), d=9, sigmaColor=28, sigmaSpace=14).astype(np.float32)
+    low_smoothed = cv2.bilateralFilter(low_freq.astype(np.uint8), d=9, sigmaColor=32, sigmaSpace=15).astype(np.float32)
 
-    # Restore 78% of high-frequency pore texture to keep authentic journalistic skin texture
-    texture_retention = 0.78 - 0.10 * (skin_smooth / 100.0)
-    reconstructed = np.clip(low_smoothed + high_freq * texture_retention, 0, 255)
+    # Canon rosy-fair skin tone calibration in RGB (brighter fair luminance + clean subtle pink warmth)
+    r_gain = 1.0 + 0.055 * level
+    g_gain = 1.0 + 0.026 * level
+    b_gain = 1.0 + 0.036 * level
+    bias = np.array([5.8 * level, 4.4 * level, 4.8 * level], dtype=np.float32)
+    gains = np.array([r_gain, g_gain, b_gain], dtype=np.float32)
+    canon_tone = np.clip(low_smoothed * gains[None, None, :] + bias[None, None, :], 0, 255)
 
-    alpha = np.clip(masks.skin_mask * (1.0 - masks.identity_lock_mask) * strength, 0.0, 0.65)[..., None]
+    texture_retention = 0.68 - 0.14 * level
+    reconstructed = np.clip(canon_tone + high_freq * texture_retention, 0, 255)
+
+    alpha = np.clip(masks.skin_mask * (1.0 - masks.identity_lock_mask) * strength, 0.0, 0.72)[..., None]
     out = np.clip(img_f * (1.0 - alpha) + reconstructed * alpha, 0, 255).astype(np.uint8)
     return out
 
@@ -281,9 +283,10 @@ class PressPhotoPipeline:
             report("Cân thẳng an toàn", 50)
             rgb, masks, rotation_deg = safe_auto_straighten(rgb, masks)
 
-        report("Cân sáng & màu sắc sRGB", 68)
-        rgb = _gentle_auto_white_balance(rgb, strength=0.35)
-        rgb = _recover_light_and_contrast(rgb, options.preset)
+        report("Cân ánh sáng & màu sắc", 68)
+        if options.auto_light:
+            rgb = _gentle_auto_white_balance(rgb, strength=0.35)
+            rgb = _recover_light_and_contrast(rgb, options.preset)
         rgb = _apply_vibrance_color_boost(rgb, options.color_adjust, masks.skin_mask)
 
         report("Khử nhiễu, nét & mịn da nhẹ", 84)

@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { Alert, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
 import { useAppTheme } from '../theme/ThemeContext';
 import { GlassCard } from './GlassCard';
@@ -30,59 +41,63 @@ export const DriveLinkSheet: React.FC<DriveLinkSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={[styles.backdrop, { backgroundColor: palette.sheetBackdrop }]}>
-        <GlassCard borderRadius={28} intensity={64} strong style={styles.sheet}>
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: palette.text }]}>
-                Dán link thư mục Google Drive nguồn
-              </Text>
-              <Text style={[styles.sub, { color: palette.muted }]}>
-                Server tự kéo RAW (CR3/ARW/NEF) &amp; JPG/HEIC trực tiếp
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={[
-                styles.closeBtn,
-                {
-                  backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                  borderColor: palette.border,
-                },
-              ]}
-            >
-              <Text style={[styles.closeText, { color: palette.text }]}>Đóng</Text>
-            </TouchableOpacity>
-          </View>
+        <SafeAreaView style={styles.safeTop}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <GlassCard borderRadius={26} intensity={64} strong style={styles.sheet}>
+              <View style={styles.header}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.title, { color: palette.text }]}>
+                    Dán link thư mục Google Drive nguồn
+                  </Text>
+                  <Text style={[styles.sub, { color: palette.muted }]}>
+                    Hiển thị phía trên để không bị bàn phím che
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={[
+                    styles.closeBtn,
+                    {
+                      backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                      borderColor: palette.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.closeText, { color: palette.text }]}>Đóng</Text>
+                </TouchableOpacity>
+              </View>
 
-          <TextInput
-            value={url}
-            onChangeText={setUrl}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="https://drive.google.com/drive/folders/..."
-            placeholderTextColor={palette.muted}
-            style={[
-              styles.input,
-              {
-                color: palette.text,
-                borderColor: palette.border,
-                backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-              },
-            ]}
-          />
+              <TextInput
+                value={url}
+                onChangeText={setUrl}
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="https://drive.google.com/drive/folders/..."
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.input,
+                  {
+                    color: palette.text,
+                    borderColor: palette.border,
+                    backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                  },
+                ]}
+              />
 
-          <TouchableOpacity
-            onPress={handleAdd}
-            style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-          >
-            <Text style={[styles.primaryText, { color: palette.accentText }]}>
-              Thêm link Drive vào hàng đợi
-            </Text>
-          </TouchableOpacity>
-        </GlassCard>
+              <TouchableOpacity
+                onPress={handleAdd}
+                style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+              >
+                <Text style={[styles.primaryText, { color: palette.accentText }]}>
+                  Thêm link Drive vào hàng đợi
+                </Text>
+              </TouchableOpacity>
+            </GlassCard>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
       </View>
     </Modal>
   );
@@ -91,22 +106,15 @@ export const DriveLinkSheet: React.FC<DriveLinkSheetProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-start',
+  },
+  safeTop: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
   },
   sheet: {
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 30,
+    padding: 16,
     gap: 12,
-  },
-  handle: {
-    width: 42,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(128,128,128,0.45)',
-    alignSelf: 'center',
   },
   header: {
     flexDirection: 'row',

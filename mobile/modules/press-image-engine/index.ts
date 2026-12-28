@@ -3,9 +3,10 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 export interface NativeProcessOptions {
   preset: 'standard' | 'lowlight' | 'portrait';
   autoStraighten: boolean;
-  colorAdjust: number;       // 0..100
-  denoiseSharpen: number;    // 0..100
-  skinSmooth: number;        // 0..100
+  autoLight: boolean;        // Shadows ↑, Highlights ↓ balanced exposure
+  colorAdjust: number;       // 0..100, default 10
+  denoiseSharpen: number;    // 0..100, default 80
+  skinSmooth: number;        // 0..100, default 80 (Canon rosy-fair smooth skin)
   longEdge: number;          // 0 = keep original
   jpegQuality: number;       // 70..98
   preserveExif: boolean;
@@ -32,6 +33,7 @@ export interface NativeProcessResult {
 
 interface PressImageEngineNative {
   processImageAsync(inputUri: string, options: NativeProcessOptions): Promise<NativeProcessResult>;
+  shareItemsAsync(fileUris: string[], message?: string): Promise<boolean>;
 }
 
 const NativeEngine = requireOptionalNativeModule<PressImageEngineNative>('PressImageEngine');
@@ -48,4 +50,15 @@ export async function processImageOnDevice(
     throw new Error('Native PressImageEngine chỉ khả dụng trên ứng dụng iOS đã biên dịch.');
   }
   return NativeEngine.processImageAsync(inputUri, options);
+}
+
+/**
+ * Open native iOS Share Sheet (UIActivityViewController) with one or multiple local JPG files
+ * and/or text/link so the user can send directly to Google Drive, Zalo, AirDrop, or Files.
+ */
+export async function shareFilesNative(fileUris: string[], message?: string): Promise<boolean> {
+  if (!NativeEngine) {
+    throw new Error('Chia sẻ nhiều file trực tiếp cần bản cài đặt iOS native.');
+  }
+  return NativeEngine.shareItemsAsync(fileUris, message);
 }

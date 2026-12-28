@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
+  SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -58,10 +62,12 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={[styles.backdrop, { backgroundColor: palette.sheetBackdrop }]}>
-        <GlassCard borderRadius={28} intensity={64} strong style={styles.sheet}>
-          <View style={styles.handle} />
+        <SafeAreaView style={styles.safeTop}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <GlassCard borderRadius={26} intensity={64} strong style={styles.sheet}>
+              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
           <View style={styles.header}>
             <Text style={[styles.title, { color: palette.text }]}>
               Chuẩn xuất ảnh &amp; Động cơ xử lý
@@ -264,7 +270,10 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
               • Xuất JPG hệ màu sRGB IEC61966-2.1 (88%), giữ nguyên EXIF gốc &amp; đẩy thẳng lên Google Drive
             </Text>
           </View>
-        </GlassCard>
+              </ScrollView>
+            </GlassCard>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
       </View>
     </Modal>
   );
@@ -273,22 +282,15 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-start',
+  },
+  safeTop: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    maxHeight: '86%',
   },
   sheet: {
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 30,
-    gap: 14,
-  },
-  handle: {
-    width: 42,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(128,128,128,0.45)',
-    alignSelf: 'center',
+    padding: 16,
   },
   header: {
     flexDirection: 'row',

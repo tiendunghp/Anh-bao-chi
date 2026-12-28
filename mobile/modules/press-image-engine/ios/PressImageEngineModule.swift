@@ -9,9 +9,10 @@ import Vision
 struct PressProcessOptions: Record {
   @Field var preset: String = "standard"
   @Field var autoStraighten: Bool = true
-  @Field var colorAdjust: Double = 20.0
-  @Field var denoiseSharpen: Double = 60.0
-  @Field var skinSmooth: Double = 50.0
+  @Field var autoLight: Bool = true
+  @Field var colorAdjust: Double = 10.0
+  @Field var denoiseSharpen: Double = 80.0
+  @Field var skinSmooth: Double = 80.0
   @Field var longEdge: Int = 2048
   @Field var jpegQuality: Double = 88.0
   @Field var preserveExif: Bool = true
@@ -21,7 +22,7 @@ struct PressProcessOptions: Record {
   @Field var watermarkImageUri: String = ""
   @Field var watermarkPosition: String = "br"
   @Field var watermarkOpacity: Double = 80.0
-  @Field var outputFilename: String = "AnhBaoChi_sRGB.jpg"
+  @Field var outputFilename: String = "AnhBaoChi.jpg"
 }
 
 private struct DetectedRegions {
@@ -46,6 +47,51 @@ public class PressImageEngineModule: Module {
     AsyncFunction("processImageAsync") { (inputUri: String, opts: PressProcessOptions) -> [String: Any] in
       return try self.processImage(inputUri: inputUri, opts: opts)
     }
+
+    AsyncFunction("shareItemsAsync") { (fileUris: [String], message: String?, promise: Promise) in
+      DispatchQueue.main.async {
+        var activityItems: [Any] = []
+        for uri in fileUris {
+          let url = self.resolveFileURL(uri)
+          if FileManager.default.fileExists(atPath: url.path) {
+            activityItems.append(url)
+          }
+        }
+        if let msg = message, !msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          activityItems.append(msg)
+        }
+        guard !activityItems.isEmpty else {
+          promise.reject("ERR_NO_ITEMS", "Không có tệp ảnh hoặc nội dung nào để chia sẻ.")
+          return
+        }
+
+        guard let topVC = self.findTopViewController() else {
+          promise.reject("ERR_NO_VC", "Không tìm thấy màn hình hiện tại để mở bảng chia sẻ iOS.")
+          return
+        }
+
+        let activityVC = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        if let popover = activityVC.popoverPresentationController {
+          popover.sourceView = topVC.view
+          popover.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+          popover.permittedArrowDirections = []
+        }
+        activityVC.completionWithItemsHandler = { _, completed, _, _ in
+          promise.resolve(completed)
+        }
+        topVC.present(activityVC, animated: true)
+      }
+    }
+  }
+
+  private func findTopViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let keyWindow = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? scenes.first?.windows.first
+    var top = keyWindow?.rootViewController
+    while let presented = top?.presentedViewController {
+      top = presented
+    }
+    return top
   }
 
   private func resolveFileURL(_ uriString: String) -> URL {
@@ -72,8 +118,8 @@ public class PressImageEngineModule: Module {
     let rawExts: Set<String> = ["cr3", "cr2", "arw", "nef", "dng", "raf", "orf", "rw2", "pef", "srw"]
     if rawExts.contains(ext), #available(iOS 15.0, *) {
       if let rawFilter = CIRAWFilter(imageURL: url) {
-        rawFilter.boostAmount = 0.25
-        rawFilter.luminanceNoiseReductionAmount = 0.18
+        rawFilter.boostAmount = 0.28
+        rawFilter.luminanceNoiseReductionAmount = 0.22
         if let rawOut = rawFilter.outputImage {
           let normalized = rawOut.transformed(by: CGAffineTransform(translationX: -rawOut.extent.origin.x, y: -rawOut.extent.origin.y))
           return (normalized, metadata)
@@ -117,18 +163,18 @@ public class PressImageEngineModule: Module {
         let pxRect = CGRect(x: bb.origin.x * w, y: bb.origin.y * h, width: bb.size.width * w, height: bb.size.height * h)
         faceRects.append(pxRect)
 
-        // Lock anatomical eye, nose, and mouth regions so identity never changes
+        // Lock eyes, eyebrows, nose bridge, and lips strictly so facial identity never changes
         let eyeBand = CGRect(
-          x: pxRect.minX + pxRect.width * 0.10,
-          y: pxRect.minY + pxRect.height * 0.50,
-          width: pxRect.width * 0.80,
-          height: pxRect.height * 0.30
+          x: pxRect.minX + pxRect.width * 0.12,
+          y: pxRect.minY + pxRect.height * 0.52,
+          width: pxRect.width * 0.76,
+          height: pxRect.height * 0.26
         )
         let noseMouthBand = CGRect(
-          x: pxRect.minX + pxRect.width * 0.25,
-          y: pxRect.minY + pxRect.height * 0.12,
-          width: pxRect.width * 0.50,
-          height: pxRect.height * 0.44
+          x: pxRect.minX + pxRect.width * 0.28,
+          y: pxRect.minY + pxRect.height * 0.14,
+          width: pxRect.width * 0.44,
+          height: pxRect.height * 0.40
         )
         lockRects.append(eyeBand)
         lockRects.append(noseMouthBand)
@@ -148,8 +194,8 @@ public class PressImageEngineModule: Module {
               minX = min(minX, gx); minY = min(minY, gy)
               maxX = max(maxX, gx); maxY = max(maxY, gy)
             }
-            let padX = max(6.0, pxRect.width * 0.04)
-            let padY = max(6.0, pxRect.height * 0.04)
+            let padX = max(5.0, pxRect.width * 0.035)
+            let padY = max(5.0, pxRect.height * 0.035)
             lockRects.append(CGRect(x: minX - padX, y: minY - padY, width: (maxX - minX) + padX * 2, height: (maxY - minY) + padY * 2))
           }
         }
@@ -285,14 +331,13 @@ public class PressImageEngineModule: Module {
       bitmapInfo: CGImageAlphaInfo.none.rawValue
     ) else { return nil }
 
-    // CGContext uses bottom-left origin just like CIImage & Vision!
     ctx.setFillColor(gray: 0.0, alpha: 1.0)
     ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height))
 
     ctx.setFillColor(gray: 1.0, alpha: 1.0)
     for r in includeRects {
       if ovalInclude {
-        let expanded = r.insetBy(dx: -r.width * 0.04, dy: -r.height * 0.08)
+        let expanded = r.insetBy(dx: -r.width * 0.06, dy: -r.height * 0.10)
         ctx.fillEllipse(in: expanded)
       } else {
         ctx.fill(r)
@@ -315,60 +360,90 @@ public class PressImageEngineModule: Module {
     return ciMask
   }
 
-  private func applyLightAndColor(image: CIImage, opts: PressProcessOptions) -> CIImage {
+  /// Measure image average luminance (0..1) quickly via CIAreaAverage so autoLight adapts to dark/bright scenes.
+  private func measureAverageLuminance(of image: CIImage) -> Double {
+    let avg = image.applyingFilter("CIAreaAverage", parameters: [
+      kCIInputExtentKey: CIVector(cgRect: image.extent)
+    ])
+    var bitmap = [UInt8](repeating: 0, count: 4)
+    ciContext.render(
+      avg,
+      toBitmap: &bitmap,
+      rowBytes: 4,
+      bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+      format: .RGBA8,
+      colorSpace: srgbSpace
+    )
+    let r = Double(bitmap[0]) / 255.0
+    let g = Double(bitmap[1]) / 255.0
+    let b = Double(bitmap[2]) / 255.0
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+
+  private func applyAutoLightAndColor(image: CIImage, opts: PressProcessOptions) -> CIImage {
     var current = image
 
-    // 1. Highlight & Shadow Recovery calibrated per journalistic preset
-    let shadowAmt: Double
-    let highlightAmt: Double
-    let contrastBoost: Double
-    let brightnessLift: Double
-    switch opts.preset {
-    case "lowlight":
-      shadowAmt = 0.36
-      highlightAmt = 0.90
-      contrastBoost = 1.08
-      brightnessLift = 0.045
-    case "portrait":
-      shadowAmt = 0.18
-      highlightAmt = 0.94
-      contrastBoost = 1.04
-      brightnessLift = 0.025
-    default: // standard
-      shadowAmt = 0.24
-      highlightAmt = 0.92
-      contrastBoost = 1.06
-      brightnessLift = 0.03
+    if opts.autoLight {
+      let avgLuma = measureAverageLuminance(of: current)
+      // Adaptive Shadows ↑ (lift dark areas) & Highlights ↓ (recover blown bright lights/shirts/sky)
+      var shadowAmt: Double
+      var highlightAmt: Double // CoreImage: 1.0 = untouched, lower (0.55..0.75) = pull down blown highlights!
+      var contrastBoost: Double
+      var brightnessLift: Double
+
+      switch opts.preset {
+      case "lowlight":
+        shadowAmt = avgLuma < 0.35 ? 0.56 : 0.44
+        highlightAmt = 0.64
+        contrastBoost = 1.08
+        brightnessLift = avgLuma < 0.35 ? 0.045 : 0.02
+      case "portrait":
+        shadowAmt = avgLuma < 0.42 ? 0.42 : 0.30
+        highlightAmt = 0.68
+        contrastBoost = 1.05
+        brightnessLift = 0.02
+      default: // standard
+        shadowAmt = avgLuma < 0.40 ? 0.48 : 0.36
+        highlightAmt = avgLuma > 0.58 ? 0.58 : 0.66
+        contrastBoost = 1.07
+        brightnessLift = avgLuma < 0.38 ? 0.03 : 0.01
+      }
+
+      // 1. Strong Shadow Lift + Highlight Recovery for balanced journalistic exposure
+      current = current.applyingFilter("CIHighlightShadowAdjust", parameters: [
+        "inputShadowAmount": shadowAmt,
+        "inputHighlightAmount": highlightAmt
+      ])
+
+      // 2. Balanced Tone Curve: lift dark shadows gently & smoothly roll off bright highlights
+      current = current.applyingFilter("CIToneCurve", parameters: [
+        "inputPoint0": CIVector(x: 0.0, y: 0.0),
+        "inputPoint1": CIVector(x: 0.22, y: 0.255),
+        "inputPoint2": CIVector(x: 0.50, y: 0.52),
+        "inputPoint3": CIVector(x: 0.78, y: 0.765),
+        "inputPoint4": CIVector(x: 1.0, y: 0.985)
+      ])
+
+      // 3. Clean micro-contrast
+      current = current.applyingFilter("CIColorControls", parameters: [
+        "inputContrast": contrastBoost,
+        "inputBrightness": brightnessLift,
+        "inputSaturation": 1.0
+      ])
     }
 
-    current = current.applyingFilter("CIHighlightShadowAdjust", parameters: [
-      "inputShadowAmount": shadowAmt,
-      "inputHighlightAmount": highlightAmt
-    ])
-
-    // 2. Editorial micro-contrast & clean brightness lift
+    // Selective Color Adjustment (0-100%, default 10%) — boosts muted outfits/backdrops while protecting skin
     let colorLevel = max(0.0, min(100.0, opts.colorAdjust)) / 100.0
-    current = current.applyingFilter("CIColorControls", parameters: [
-      "inputContrast": contrastBoost,
-      "inputBrightness": brightnessLift,
-      "inputSaturation": 1.0 + colorLevel * 0.18
-    ])
-
-    // 3. Selective Vibrance (0-100%, default 20%) — boosts muted backdrops/clothing while protecting skin tones
     if colorLevel > 0.0 {
+      current = current.applyingFilter("CIColorControls", parameters: [
+        "inputContrast": 1.0,
+        "inputBrightness": 0.0,
+        "inputSaturation": 1.0 + colorLevel * 0.20
+      ])
       current = current.applyingFilter("CIVibrance", parameters: [
         "inputAmount": colorLevel * 0.75
       ])
     }
-
-    // 4. Subtle S-curve punch
-    current = current.applyingFilter("CIToneCurve", parameters: [
-      "inputPoint0": CIVector(x: 0.0, y: 0.0),
-      "inputPoint1": CIVector(x: 0.25, y: 0.235),
-      "inputPoint2": CIVector(x: 0.50, y: 0.515),
-      "inputPoint3": CIVector(x: 0.75, y: 0.775),
-      "inputPoint4": CIVector(x: 1.0, y: 1.0)
-    ])
 
     return current.cropped(to: image.extent)
   }
@@ -379,15 +454,13 @@ public class PressImageEngineModule: Module {
 
     var current = image
 
-    // Edge-preserving Noise Reduction
     let denoised = current.applyingFilter("CINoiseReduction", parameters: [
-      "inputNoiseLevel": 0.012 + level * 0.036,
-      "inputSharpness": 0.35 + level * 0.35
+      "inputNoiseLevel": 0.015 + level * 0.042,
+      "inputSharpness": 0.38 + level * 0.38
     ]).cropped(to: image.extent)
 
     let protectRects = regions.textRects + regions.lockRects
     if let protectMask = buildMaskCIImage(size: image.extent.size, includeRects: protectRects, excludeRects: [], ovalInclude: false, feather: 5.0) {
-      // Keep original crisp pixels over text & eyes/mouth, denoised pixels everywhere else
       current = current.applyingFilter("CIBlendWithMask", parameters: [
         kCIInputBackgroundImageKey: denoised,
         kCIInputMaskImageKey: protectMask
@@ -396,20 +469,20 @@ public class PressImageEngineModule: Module {
       current = denoised
     }
 
-    // Crisp journalistic luminance sharpening (halo-free)
     current = current.applyingFilter("CISharpenLuminance", parameters: [
-      "inputSharpness": 0.24 + level * 0.52,
-      "inputRadius": 1.25
+      "inputSharpness": 0.28 + level * 0.56,
+      "inputRadius": 1.2
     ]).cropped(to: image.extent)
 
     return current
   }
 
-  private func applySubtleSkinSmoothing(image: CIImage, opts: PressProcessOptions, regions: DetectedRegions) -> CIImage {
+  /// Canon-style bright, rosy, smooth skin ("Mịn da", default 80%) strictly locked outside eyes/eyebrows/nose/lips & text.
+  private func applyCanonSkinSmoothing(image: CIImage, opts: PressProcessOptions, regions: DetectedRegions) -> CIImage {
     let level = max(0.0, min(100.0, opts.skinSmooth)) / 100.0
     guard level > 0.01, !regions.faceRects.isEmpty else { return image }
 
-    let feather = max(8.0, min(image.extent.width, image.extent.height) * 0.012)
+    let feather = max(10.0, min(image.extent.width, image.extent.height) * 0.014)
     guard let skinMask = buildMaskCIImage(
       size: image.extent.size,
       includeRects: regions.faceRects,
@@ -420,14 +493,29 @@ public class PressImageEngineModule: Module {
       return image
     }
 
-    // Gentle low-frequency soft layer blended at max 38% so skin pores stay natural and eyes/mouth stay 100% locked
-    let sigma = 2.8 + level * 2.4
-    let soft = image
+    // 1. Multi-step clean skin softening (smooth blemishes while keeping natural portrait structure)
+    let sigma = 3.2 + level * 3.0
+    var canonSkin = image
       .clampedToExtent()
       .applyingGaussianBlur(sigma: sigma)
       .cropped(to: image.extent)
 
-    let strength = CGFloat(level * 0.38)
+    // 2. Canon portrait skin tone: brighter fair luminosity + gentle rosy-pink warmth (removing muddy yellow/green cast)
+    let rGain = 1.0 + 0.055 * level
+    let gGain = 1.0 + 0.026 * level
+    let bGain = 1.0 + 0.036 * level
+    let biasLift = 0.022 * level
+    canonSkin = canonSkin.applyingFilter("CIColorMatrix", parameters: [
+      "inputRVector": CIVector(x: rGain, y: 0, z: 0, w: 0),
+      "inputGVector": CIVector(x: 0, y: gGain, z: 0, w: 0),
+      "inputBVector": CIVector(x: 0, y: 0, z: bGain, w: 0),
+      "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+      "inputBiasVector": CIVector(x: biasLift * 1.15, y: biasLift * 0.92, z: biasLift * 0.98, w: 0)
+    ]).cropped(to: image.extent)
+
+    // Blend cleanly up to 54% at skinSmooth=100% (~43% at default 80%) so skin looks bright, rosy, silky like Canon
+    // while eyes, eyebrows, nose, mouth, and banner text remain 100% untouched.
+    let strength = CGFloat(level * 0.54)
     let scaledMask = skinMask.applyingFilter("CIColorMatrix", parameters: [
       "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
       "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),
@@ -435,7 +523,7 @@ public class PressImageEngineModule: Module {
       "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
     ])
 
-    return soft.applyingFilter("CIBlendWithMask", parameters: [
+    return canonSkin.applyingFilter("CIBlendWithMask", parameters: [
       kCIInputBackgroundImageKey: image,
       kCIInputMaskImageKey: scaledMask
     ]).cropped(to: image.extent)
@@ -468,7 +556,7 @@ public class PressImageEngineModule: Module {
     format.opaque = true
     let renderer = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format)
 
-    let rendered = renderer.image { ctx in
+    let rendered = renderer.image { _ in
       UIImage(cgImage: cgImage).draw(in: CGRect(x: 0, y: 0, width: w, height: h))
 
       if opts.watermarkType == "image", !opts.watermarkImageUri.isEmpty {
@@ -508,7 +596,6 @@ public class PressImageEngineModule: Module {
       }
     }
 
-    // Ensure final CGImage is tagged with true sRGB color space
     if let outCG = rendered.cgImage,
        let srgbCtx = CGContext(
          data: nil,
@@ -535,7 +622,7 @@ public class PressImageEngineModule: Module {
       return CGRect(x: canvasW - boxW - pad, y: pad, width: boxW, height: boxH)
     case "tl":
       return CGRect(x: pad, y: pad, width: boxW, height: boxH)
-    default: // br
+    default:
       return CGRect(x: canvasW - boxW - pad, y: canvasH - boxH - pad, width: boxW, height: boxH)
     }
   }
@@ -553,14 +640,13 @@ public class PressImageEngineModule: Module {
       working = straightened
       rotationApplied = deg
       if abs(deg) >= 0.25 {
-        // Re-detect exact regions on straightened geometry so face/text masks stay pixel-accurate
         regions = detectRegions(in: working)
       }
     }
 
-    working = applyLightAndColor(image: working, opts: opts)
+    working = applyAutoLightAndColor(image: working, opts: opts)
     working = applyDenoiseAndSharpen(image: working, opts: opts, regions: regions)
-    working = applySubtleSkinSmoothing(image: working, opts: opts, regions: regions)
+    working = applyCanonSkinSmoothing(image: working, opts: opts, regions: regions)
     working = resizeIfNeeded(image: working, longEdge: opts.longEdge)
 
     guard var cgRendered = ciContext.createCGImage(working, from: working.extent, format: .RGBA8, colorSpace: srgbSpace) else {
@@ -569,9 +655,13 @@ public class PressImageEngineModule: Module {
 
     cgRendered = drawWatermarkIfEnabled(cgImage: cgRendered, opts: opts)
 
-    let safeName = opts.outputFilename.isEmpty ? "AnhBaoChi_sRGB.jpg" : opts.outputFilename
-    let uniqueName = "\(UUID().uuidString.prefix(6))_\(safeName)"
-    let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent(uniqueName)
+    // Preserve exact chosen filename (NO _sRGB suffix)
+    let safeName = opts.outputFilename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      ? "AnhBaoChi.jpg"
+      : opts.outputFilename
+    let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("press_out_\(UUID().uuidString.prefix(8))", isDirectory: true)
+    try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+    let outUrl = outDir.appendingPathComponent(safeName)
 
     guard let dest = CGImageDestinationCreateWithURL(outUrl as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
       throw NSError(domain: "PressImageEngine", code: 1003, userInfo: [NSLocalizedDescriptionKey: "Không thể tạo tệp JPG đầu ra."])

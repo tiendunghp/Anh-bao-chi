@@ -57,9 +57,10 @@ def _create_tilted_press_photo(path: Path, tilt_deg: float = 2.5) -> None:
 def test_default_processing_options():
     opts = ProcessingOptions()
     assert opts.auto_straighten is True
-    assert opts.color_adjust == 20
-    assert opts.denoise_sharpen == 60
-    assert opts.skin_smooth == 50
+    assert opts.auto_light is True
+    assert opts.color_adjust == 10
+    assert opts.denoise_sharpen == 80
+    assert opts.skin_smooth == 80
     assert opts.long_edge == 2048
     assert opts.watermark.enabled is False
 
@@ -130,9 +131,9 @@ def test_fastapi_endpoints_clean_start_and_upload_job(tmp_path: Path, monkeypatc
     assert health.status_code == 200
     body = health.json()
     assert body["app_name"] == "Ảnh Báo Chí - Lê Tiến Dũng"
-    assert body["defaults"]["color_adjust"] == 20
-    assert body["defaults"]["denoise_sharpen"] == 60
-    assert body["defaults"]["skin_smooth"] == 50
+    assert body["defaults"]["color_adjust"] == 10
+    assert body["defaults"]["denoise_sharpen"] == 80
+    assert body["defaults"]["skin_smooth"] == 80
     assert body["defaults"]["watermark_enabled"] is False
 
     # Drive accounts MUST start completely empty
@@ -147,7 +148,7 @@ def test_fastapi_endpoints_clean_start_and_upload_job(tmp_path: Path, monkeypatc
         resp = client.post(
             "/api/v1/jobs/upload",
             files=[("files", ("test_upload.jpg", fh, "image/jpeg"))],
-            data={"options_json": json.dumps({"color_adjust": 20, "denoise_sharpen": 60, "skin_smooth": 50})},
+            data={"options_json": json.dumps({"auto_light": True, "color_adjust": 10, "denoise_sharpen": 80, "skin_smooth": 80})},
         )
     assert resp.status_code == 200
     job_id = resp.json()["id"]
@@ -167,6 +168,8 @@ def test_fastapi_endpoints_clean_start_and_upload_job(tmp_path: Path, monkeypatc
     assert final_job["completed_items"] == 1
 
     item = final_job["items"][0]
+    assert item["output_filename"] == "test_upload.jpg"
+    assert "_sRGB" not in item["output_filename"]
     after_resp = client.get(item["after_url"])
     assert after_resp.status_code == 200
     assert after_resp.headers["content-type"] == "image/jpeg"

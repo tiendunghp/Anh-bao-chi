@@ -12,7 +12,7 @@ on:
       release_tag:
         description: 'Tag GitHub Release để đính kèm file .ipa'
         type: string
-        default: 'v1.1.0'
+        default: 'v1.2.0'
       runner:
         description: 'GitHub macOS runner'
         type: choice
@@ -190,7 +190,7 @@ jobs:
       - name: Publish IPA to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.release_tag || 'v1.1.0' }}
+          TAG: ${{ inputs.release_tag || 'v1.2.0' }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" AnhBaoChi-iOS-Unsigned.ipa --clobber

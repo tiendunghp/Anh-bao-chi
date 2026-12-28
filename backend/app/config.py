@@ -18,9 +18,10 @@ class Settings(BaseSettings):
     mobile_oauth_redirect: str = "anhbaochi://oauth-done"
 
     # Default journalistic processing values
-    default_color_adjust: int = 20
-    default_denoise_sharpen: int = 60
-    default_skin_smooth: int = 50
+    default_auto_light: bool = True
+    default_color_adjust: int = 10
+    default_denoise_sharpen: int = 80
+    default_skin_smooth: int = 80
     default_long_edge: int = 2048
     default_jpeg_quality: int = 88
 

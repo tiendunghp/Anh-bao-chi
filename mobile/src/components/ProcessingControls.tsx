@@ -16,9 +16,9 @@ const PRESET_DEFINITIONS: Record<
   PresetName,
   { label: string; color_adjust: number; denoise_sharpen: number; skin_smooth: number }
 > = {
-  standard: { label: 'Báo chí chuẩn', color_adjust: 20, denoise_sharpen: 60, skin_smooth: 50 },
-  lowlight: { label: 'Sự kiện tối', color_adjust: 25, denoise_sharpen: 80, skin_smooth: 45 },
-  portrait: { label: 'Chân dung', color_adjust: 18, denoise_sharpen: 55, skin_smooth: 65 },
+  standard: { label: 'Báo chí chuẩn', color_adjust: 10, denoise_sharpen: 80, skin_smooth: 80 },
+  lowlight: { label: 'Sự kiện tối', color_adjust: 14, denoise_sharpen: 90, skin_smooth: 75 },
+  portrait: { label: 'Chân dung', color_adjust: 10, denoise_sharpen: 75, skin_smooth: 88 },
 };
 
 const POSITIONS: { key: WatermarkPosition; label: string }[] = [
@@ -41,6 +41,7 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
       ...options,
       preset,
       auto_straighten: true,
+      auto_light: true,
       color_adjust: def.color_adjust,
       denoise_sharpen: def.denoise_sharpen,
       skin_smooth: def.skin_smooth,
@@ -97,7 +98,6 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
           })}
         </View>
 
-        {/* Divider */}
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
         {/* Auto-Straighten Toggle */}
@@ -117,7 +117,24 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
           />
         </View>
 
-        {/* Color Adjustment Slider (0-100%, default 20%) */}
+        {/* NEW: Auto Light Balancing (Shadows ↑, Highlights ↓) */}
+        <View style={styles.switchRow}>
+          <View style={styles.switchLabelWrap}>
+            <Text style={[styles.controlLabel, { color: palette.text }]}>
+              Điều chỉnh ánh sáng tự động
+            </Text>
+            <Text style={[styles.controlHint, { color: palette.muted }]}>
+              Tăng sáng vùng tối (Shadows ↑), giảm cháy sáng (Highlights ↓)
+            </Text>
+          </View>
+          <Switch
+            value={options.auto_light}
+            onValueChange={(v) => onChange({ ...options, auto_light: v })}
+            trackColor={{ false: palette.border, true: palette.accent }}
+          />
+        </View>
+
+        {/* Color Adjustment Slider (0-100%, default 10%) */}
         <View style={styles.sliderBlock}>
           <View style={styles.sliderHeader}>
             <Text style={[styles.controlLabel, { color: palette.text }]}>Điều chỉnh màu sắc</Text>
@@ -135,7 +152,7 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
           />
         </View>
 
-        {/* Denoise & Sharpen Slider (0-100%, default 60%) */}
+        {/* Denoise & Sharpen Slider (0-100%, default 80%) */}
         <View style={styles.sliderBlock}>
           <View style={styles.sliderHeader}>
             <Text style={[styles.controlLabel, { color: palette.text }]}>Khử nhiễu &amp; làm nét</Text>
@@ -153,12 +170,15 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
           />
         </View>
 
-        {/* Subtle Skin Smoothing Slider (0-100%, default 50%) */}
+        {/* Canon-style Rosy Fair Smooth Skin Slider ("Mịn da", default 80%) */}
         <View style={styles.sliderBlock}>
           <View style={styles.sliderHeader}>
-            <Text style={[styles.controlLabel, { color: palette.text }]}>
-              Mịn da nhẹ <Text style={{ color: palette.muted, fontWeight: '400' }}>(giữ vân da)</Text>
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.controlLabel, { color: palette.text }]}>Mịn da</Text>
+              <Text style={[styles.controlHint, { color: palette.muted }]}>
+                Da trắng hồng mịn màng kiểu Canon • Khóa mắt/mũi/miệng
+              </Text>
+            </View>
             <Text style={[styles.sliderVal, { color: palette.text }]}>{options.skin_smooth}%</Text>
           </View>
           <Slider
@@ -173,7 +193,34 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
           />
         </View>
 
-        {/* Divider */}
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+        {/* Optional Custom Output Filename (No _sRGB suffix) */}
+        <View style={styles.renameBlock}>
+          <View style={styles.sliderHeader}>
+            <Text style={[styles.controlLabel, { color: palette.text }]}>
+              Đổi tên file khi xuất / đẩy Drive
+            </Text>
+            <Text style={[styles.controlHint, { color: palette.muted }]}>
+              {options.rename_base.trim() ? `${options.rename_base.trim()}_001.jpg` : 'Giữ tên gốc.jpg'}
+            </Text>
+          </View>
+          <TextInput
+            value={options.rename_base}
+            onChangeText={(rename_base) => onChange({ ...options, rename_base })}
+            placeholder="Để trống để giữ nguyên tên gốc (không thêm _sRGB)"
+            placeholderTextColor={palette.muted}
+            style={[
+              styles.wmInput,
+              {
+                color: palette.text,
+                borderColor: palette.border,
+                backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+              },
+            ]}
+          />
+        </View>
+
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
         {/* Watermark Switch (OFF by default; supports Text OR Image Logo) */}
@@ -209,7 +256,6 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
               },
             ]}
           >
-            {/* Mode Switch: Text vs Image */}
             <View style={styles.wmModeRow}>
               {(
                 [
@@ -284,7 +330,6 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
               </View>
             )}
 
-            {/* 4 Corner Positions */}
             <View style={styles.posRow}>
               {POSITIONS.map((p) => {
                 const active = options.watermark.position === p.key;
@@ -314,7 +359,6 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
               })}
             </View>
 
-            {/* Watermark Opacity */}
             <View style={styles.sliderBlock}>
               <View style={styles.sliderHeader}>
                 <Text style={[styles.controlHint, { color: palette.muted }]}>Độ đậm Watermark</Text>
@@ -403,10 +447,14 @@ const styles = StyleSheet.create({
   sliderBlock: {
     gap: 2,
   },
+  renameBlock: {
+    gap: 6,
+  },
   sliderHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   sliderVal: {
     fontSize: 13,

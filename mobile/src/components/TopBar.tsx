@@ -22,11 +22,13 @@ export const TopBar: React.FC<TopBarProps> = ({ longEdge, onOpenTheme, onOpenSet
             <Text style={[styles.logoText, { color: palette.accentText }]}>LD</Text>
           </View>
           <View style={styles.titleWrap}>
-            <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
-              Ảnh Báo Chí
-            </Text>
-            <Text style={[styles.subtitle, { color: palette.muted }]} numberOfLines={1}>
-              Lê Tiến Dũng • sRGB
+            <Text
+              style={[styles.title, { color: palette.text }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.82}
+            >
+              Ảnh Báo Chí - Lê Tiến Dũng
             </Text>
           </View>
         </View>
@@ -73,26 +75,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 10,
     gap: 8,
   },
   brandGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 9,
     flex: 1,
     minWidth: 0,
   },
   logoBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 14,
+    width: 34,
+    height: 34,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   logoText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: -0.3,
   },
@@ -101,12 +103,8 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   title: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
-  },
-  subtitle: {
-    fontSize: 12,
-    marginTop: 1,
   },
   actions: {
     flexDirection: 'row',
@@ -114,7 +112,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   pill: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 12,
     borderWidth: 1,

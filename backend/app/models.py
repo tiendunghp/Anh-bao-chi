@@ -32,13 +32,15 @@ class WatermarkConfig(BaseModel):
 class ProcessingOptions(BaseModel):
     preset: PresetName = PresetName.standard
     auto_straighten: bool = True
-    color_adjust: int = Field(default=20, ge=0, le=100, description="Độ đậm đà màu sắc (0-100%, mặc định 20%)")
-    denoise_sharpen: int = Field(default=60, ge=0, le=100, description="Khử nhiễu & làm nét (0-100%, mặc định 60%)")
-    skin_smooth: int = Field(default=50, ge=0, le=100, description="Mịn da nhẹ giữ vân da (0-100%, mặc định 50%)")
+    auto_light: bool = True
+    color_adjust: int = Field(default=10, ge=0, le=100, description="Điều chỉnh màu sắc (0-100%, mặc định 10%)")
+    denoise_sharpen: int = Field(default=80, ge=0, le=100, description="Khử nhiễu & làm nét (0-100%, mặc định 80%)")
+    skin_smooth: int = Field(default=80, ge=0, le=100, description="Mịn da trắng hồng kiểu Canon (0-100%, mặc định 80%)")
     long_edge: Optional[int] = Field(default=2048, description="Cạnh dài tối đa px; None để giữ nguyên kích thước gốc")
     jpeg_quality: int = Field(default=88, ge=70, le=98)
     preserve_exif: bool = True
     file_prefix: str = ""
+    rename_base: str = ""
     watermark: WatermarkConfig = Field(default_factory=WatermarkConfig)
 
 

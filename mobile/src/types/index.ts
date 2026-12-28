@@ -18,13 +18,15 @@ export interface WatermarkConfig {
 export interface ProcessingOptions {
   preset: PresetName;
   auto_straighten: boolean;
-  color_adjust: number;     // 0..100, default 20
-  denoise_sharpen: number;  // 0..100, default 60
-  skin_smooth: number;      // 0..100, default 50
+  auto_light: boolean;      // Shadows ↑, Highlights ↓ balanced exposure
+  color_adjust: number;     // 0..100, default 10
+  denoise_sharpen: number;  // 0..100, default 80
+  skin_smooth: number;      // 0..100, default 80 (Canon rosy-fair smooth skin)
   long_edge: number | null; // 1600 | 2048 | 3000 | null (original)
   jpeg_quality: number;     // default 88
   preserve_exif: boolean;
   file_prefix: string;
+  rename_base: string;      // Optional custom output base name (no _sRGB suffix)
   watermark: WatermarkConfig;
 }
 
@@ -58,7 +60,6 @@ export interface LocalQueueItem {
   mimeType?: string;
   sizeBytes?: number;
   driveSourceUrl?: string;
-  // Populated after backend processing starts
   jobId?: string;
   remoteItemId?: string;
   status: 'queued' | 'processing' | 'done' | 'failed';
@@ -113,13 +114,15 @@ export interface BackendBatchJob {
 export const DEFAULT_PROCESSING_OPTIONS: ProcessingOptions = {
   preset: 'standard',
   auto_straighten: true,
-  color_adjust: 20,
-  denoise_sharpen: 60,
-  skin_smooth: 50,
+  auto_light: true,
+  color_adjust: 10,
+  denoise_sharpen: 80,
+  skin_smooth: 80,
   long_edge: 2048,
   jpeg_quality: 88,
   preserve_exif: true,
   file_prefix: '',
+  rename_base: '',
   watermark: {
     enabled: false,
     type: 'text',

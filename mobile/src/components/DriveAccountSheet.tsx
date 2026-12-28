@@ -3,7 +3,10 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
   Switch,
@@ -130,36 +133,41 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={[styles.backdrop, { backgroundColor: palette.sheetBackdrop }]}>
-        <GlassCard borderRadius={28} intensity={64} strong style={styles.sheet}>
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
-                Tài khoản &amp; Thư mục Drive
-              </Text>
-              <Text style={[styles.sub, { color: palette.muted }]} numberOfLines={1}>
-                {engineMode === 'device'
-                  ? 'Kết nối trực tiếp từ iPhone (Không cần Server)'
-                  : 'Đang dùng chế độ Máy chủ Backend FastAPI'}
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={[
-                styles.closeBtn,
-                {
-                  backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                  borderColor: palette.border,
-                },
-              ]}
-            >
-              <Text style={[styles.closeBtnText, { color: palette.text }]}>Xong</Text>
-            </TouchableOpacity>
-          </View>
+        <SafeAreaView style={styles.safeTop}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <GlassCard borderRadius={26} intensity={64} strong style={styles.sheet}>
+              <View style={styles.header}>
+                <View style={{ flex: 1, paddingRight: 8 }}>
+                  <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
+                    Tài khoản &amp; Thư mục Drive
+                  </Text>
+                  <Text style={[styles.sub, { color: palette.muted }]} numberOfLines={1}>
+                    {engineMode === 'device'
+                      ? 'Kết nối trực tiếp từ iPhone (Không cần Server)'
+                      : 'Đang dùng chế độ Máy chủ Backend FastAPI'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={[
+                    styles.closeBtn,
+                    {
+                      backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                      borderColor: palette.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.closeBtnText, { color: palette.text }]}>Xong</Text>
+                </TouchableOpacity>
+              </View>
 
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+              <ScrollView
+                style={styles.scroll}
+                contentContainerStyle={styles.scrollContent}
+                keyboardShouldPersistTaps="handled"
+              >
             {/* Connected Accounts Header (clean non-overflowing buttons) */}
             <View style={styles.rowBetween}>
               <Text style={[styles.secLabel, { color: palette.muted }]}>TÀI KHOẢN DRIVE</Text>
@@ -555,8 +563,10 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
                 )}
               </View>
             )}
-          </ScrollView>
-        </GlassCard>
+              </ScrollView>
+            </GlassCard>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
       </View>
     </Modal>
   );
@@ -565,23 +575,17 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-start',
+  },
+  safeTop: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    maxHeight: '86%',
   },
   sheet: {
-    maxHeight: '88%',
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 24,
-  },
-  handle: {
-    width: 42,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(128,128,128,0.45)',
-    alignSelf: 'center',
-    marginBottom: 12,
+    paddingTop: 14,
+    paddingHorizontal: 14,
+    paddingBottom: 16,
   },
   header: {
     flexDirection: 'row',
@@ -609,7 +613,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scroll: {
-    maxHeight: 560,
+    maxHeight: 460,
   },
   scrollContent: {
     gap: 12,
