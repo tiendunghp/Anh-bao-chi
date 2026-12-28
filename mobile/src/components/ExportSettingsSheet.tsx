@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -15,7 +13,6 @@ import {
 
 import { useAppTheme } from '../theme/ThemeContext';
 import { ProcessingOptions } from '../types';
-import { GlassCard } from './GlassCard';
 
 interface ExportSettingsSheetProps {
   visible: boolean;
@@ -47,7 +44,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
   onCheckServer,
   onClose,
 }) => {
-  const { isGlass, palette } = useAppTheme();
+  const { palette } = useAppTheme();
   const [checking, setChecking] = useState(false);
   const [serverNote, setServerNote] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -62,30 +59,33 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { backgroundColor: palette.sheetBackdrop }]}>
-        <SafeAreaView style={styles.safeTop}>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <GlassCard borderRadius={26} intensity={64} strong style={styles.sheet}>
-              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
-          <View style={styles.header}>
-            <Text style={[styles.title, { color: palette.text }]}>
-              Chuẩn xuất ảnh &amp; Động cơ xử lý
-            </Text>
-            <TouchableOpacity
-              onPress={onClose}
-              style={[
-                styles.closeBtn,
-                {
-                  backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                  borderColor: palette.border,
-                },
-              ]}
-            >
-              <Text style={[styles.closeText, { color: palette.text }]}>Xong</Text>
-            </TouchableOpacity>
-          </View>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+    >
+      <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+        <View style={[styles.header, { borderBottomColor: palette.border, backgroundColor: palette.bar }]}>
+          <Text style={[styles.title, { color: palette.text }]}>
+            Chuẩn xuất ảnh &amp; Động cơ xử lý
+          </Text>
+          <TouchableOpacity
+            onPress={onClose}
+            style={[
+              styles.closeBtn,
+              { backgroundColor: palette.surfaceSecondary, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.closeText, { color: palette.text }]}>Xong</Text>
+          </TouchableOpacity>
+        </View>
 
+        <ScrollView
+          contentContainerStyle={styles.body}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="on-drag"
+        >
           {/* Engine Mode Selector */}
           <View style={styles.block}>
             <Text style={[styles.label, { color: palette.muted }]}>CHẾ ĐỘ XỬ LÝ &amp; KẾT NỐI</Text>
@@ -95,12 +95,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
                 style={[
                   styles.modeBtn,
                   {
-                    backgroundColor:
-                      engineMode === 'device'
-                        ? palette.accent
-                        : isGlass
-                          ? palette.glassPillFill
-                          : palette.surfaceSecondary,
+                    backgroundColor: engineMode === 'device' ? palette.accent : palette.surface,
                     borderColor: engineMode === 'device' ? palette.accent : palette.border,
                   },
                 ]}
@@ -119,12 +114,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
                 style={[
                   styles.modeBtn,
                   {
-                    backgroundColor:
-                      engineMode === 'server'
-                        ? palette.accent
-                        : isGlass
-                          ? palette.glassPillFill
-                          : palette.surfaceSecondary,
+                    backgroundColor: engineMode === 'server' ? palette.accent : palette.surface,
                     borderColor: engineMode === 'server' ? palette.accent : palette.border,
                   },
                 ]}
@@ -155,11 +145,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
                     style={[
                       styles.sizeBtn,
                       {
-                        backgroundColor: active
-                          ? palette.accent
-                          : isGlass
-                            ? palette.glassPillFill
-                            : palette.surfaceSecondary,
+                        backgroundColor: active ? palette.accent : palette.surface,
                         borderColor: active ? palette.accent : palette.border,
                       },
                     ]}
@@ -185,6 +171,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
             <TextInput
               value={options.file_prefix}
               onChangeText={(file_prefix) => onChangeOptions({ ...options, file_prefix })}
+              selectionColor={palette.accent}
               placeholder="VD: 20261228_LeTienDung_"
               placeholderTextColor={palette.muted}
               style={[
@@ -192,7 +179,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
                 {
                   color: palette.text,
                   borderColor: palette.border,
-                  backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                  backgroundColor: palette.surface,
                 },
               ]}
             />
@@ -212,6 +199,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
                   }}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  selectionColor={palette.accent}
                   placeholder="http://192.168.1.10:8000"
                   placeholderTextColor={palette.muted}
                   style={[
@@ -220,7 +208,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
                       flex: 1,
                       color: palette.text,
                       borderColor: palette.border,
-                      backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                      backgroundColor: palette.surface,
                     },
                   ]}
                 />
@@ -252,10 +240,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
           <View
             style={[
               styles.infoBox,
-              {
-                backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                borderColor: palette.border,
-              },
+              { backgroundColor: palette.surface, borderColor: palette.border },
             ]}
           >
             <Text style={[styles.infoTitle, { color: palette.text }]}>
@@ -264,55 +249,50 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
                 : 'Động cơ Backend FastAPI (OpenCV + LibRaw):'}
             </Text>
             <Text style={[styles.infoLine, { color: palette.muted }]}>
-              • Giải mã RAW (CR3/ARW/NEF/DNG) &amp; HEIC/JPG, cân thẳng an toàn, cân sáng &amp; màu sắc, khử nhiễu/nét, mịn da khóa mắt/mũi/miệng &amp; chữ
+              • Giải mã RAW (CR3/ARW/NEF/DNG) &amp; HEIC/JPG, cân thẳng an toàn, ánh sáng tự động (Shadows ↑ / Highlights ↓), Mịn da kiểu Canon, khóa mặt &amp; chữ
             </Text>
             <Text style={[styles.infoLine, { color: palette.muted }]}>
-              • Xuất JPG hệ màu sRGB IEC61966-2.1 (88%), giữ nguyên EXIF gốc &amp; đẩy thẳng lên Google Drive
+              • Xuất JPG hệ màu sRGB IEC61966-2.1 (88%), giữ nguyên EXIF gốc &amp; giữ tên file sạch không đuôi _sRGB
             </Text>
           </View>
-              </ScrollView>
-            </GlassCard>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </View>
+        </ScrollView>
+      </SafeAreaView>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  backdrop: {
+  safe: {
     flex: 1,
-    justifyContent: 'flex-start',
-  },
-  safeTop: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    maxHeight: '86%',
-  },
-  sheet: {
-    padding: 16,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   title: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
   closeBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 12,
     borderWidth: 1,
   },
   closeText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
+  body: {
+    padding: 16,
+    gap: 16,
+  },
   block: {
-    gap: 6,
+    gap: 8,
   },
   label: {
     fontSize: 12,
@@ -333,7 +313,7 @@ const styles = StyleSheet.create({
   },
   sizeBtn: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
@@ -351,8 +331,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
+    paddingVertical: 11,
+    fontSize: 14,
   },
   testBtn: {
     paddingHorizontal: 12,
@@ -373,11 +353,11 @@ const styles = StyleSheet.create({
   infoBox: {
     borderWidth: 1,
     borderRadius: 16,
-    padding: 12,
-    gap: 4,
+    padding: 14,
+    gap: 6,
   },
   infoTitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   infoLine: {

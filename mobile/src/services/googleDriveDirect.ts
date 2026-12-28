@@ -322,12 +322,22 @@ function hasAnyonePermission(perms?: Array<{ type?: string }>): boolean {
   return Boolean(perms && perms.some((p) => p.type === 'anyone'));
 }
 
-export async function listDirectDriveFolders(accountId: string): Promise<DriveFolderInfo[]> {
-  const q = "mimeType = 'application/vnd.google-apps.folder' and trashed = false";
+export async function listDirectDriveFolders(
+  accountId: string,
+  parentId: string = 'root',
+  mode: 'drive' | 'shared' = 'drive',
+): Promise<DriveFolderInfo[]> {
+  const parts = ["mimeType = 'application/vnd.google-apps.folder'", 'trashed = false'];
+  if (mode === 'shared' && parentId === 'root') {
+    parts.push('sharedWithMe = true');
+  } else {
+    const safeParent = parentId.replace(/'/g, "\\'");
+    parts.push(`'${safeParent}' in parents`);
+  }
   const qs = new URLSearchParams({
-    q,
-    pageSize: '50',
-    orderBy: 'modifiedTime desc',
+    q: parts.join(' and '),
+    pageSize: '100',
+    orderBy: 'folder,name',
     fields: 'files(id, name, webViewLink, permissions(id, type, role))',
     supportsAllDrives: 'true',
     includeItemsFromAllDrives: 'true',
@@ -345,21 +355,31 @@ export async function createDirectDriveFolder(
   accountId: string,
   name: string,
   makePublic: boolean,
+  parentId?: string,
 ): Promise<DriveFolderInfo> {
+  const body: Record<string, any> = {
+    name: name.trim(),
+    mimeType: 'application/vnd.google-apps.folder',
+  };
+  if (parentId && parentId !== 'root') {
+    body.parents = [parentId];
+  }
+
   const created = await driveFetchJson(
     accountId,
     'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink&supportsAllDrives=true',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: name.trim(),
-        mimeType: 'application/vnd.google-apps.folder',
-      }),
+      body: JSON.stringify(body),
     },
   );
   if (makePublic) {
-    return toggleDirectFolderPublic(accountId, created.id, true);
+    try {
+      return await toggleDirectFolderPublic(accountId, created.id, true);
+    } catch {
+      // Folder was still created successfully even if Workspace restricts public sharing
+    }
   }
   return {
     id: created.id,

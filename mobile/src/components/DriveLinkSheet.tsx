@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,7 +12,6 @@ import {
 } from 'react-native';
 
 import { useAppTheme } from '../theme/ThemeContext';
-import { GlassCard } from './GlassCard';
 
 interface DriveLinkSheetProps {
   visible: boolean;
@@ -26,7 +24,7 @@ export const DriveLinkSheet: React.FC<DriveLinkSheetProps> = ({
   onClose,
   onSubmitLink,
 }) => {
-  const { isGlass, palette } = useAppTheme();
+  const { palette } = useAppTheme();
   const [url, setUrl] = useState('');
 
   const handleAdd = () => {
@@ -41,85 +39,81 @@ export const DriveLinkSheet: React.FC<DriveLinkSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { backgroundColor: palette.sheetBackdrop }]}>
-        <SafeAreaView style={styles.safeTop}>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <GlassCard borderRadius={26} intensity={64} strong style={styles.sheet}>
-              <View style={styles.header}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.title, { color: palette.text }]}>
-                    Dán link thư mục Google Drive nguồn
-                  </Text>
-                  <Text style={[styles.sub, { color: palette.muted }]}>
-                    Hiển thị phía trên để không bị bàn phím che
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={onClose}
-                  style={[
-                    styles.closeBtn,
-                    {
-                      backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                      borderColor: palette.border,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.closeText, { color: palette.text }]}>Đóng</Text>
-                </TouchableOpacity>
-              </View>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+    >
+      <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+        <View style={[styles.header, { borderBottomColor: palette.border, backgroundColor: palette.bar }]}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={[styles.title, { color: palette.text }]}>
+              Dán link thư mục Google Drive nguồn
+            </Text>
+            <Text style={[styles.sub, { color: palette.muted }]}>
+              Kéo thẳng ảnh RAW / JPG từ Drive về xử lý
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={onClose}
+            style={[
+              styles.closeBtn,
+              { backgroundColor: palette.surfaceSecondary, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.closeText, { color: palette.text }]}>Đóng</Text>
+          </TouchableOpacity>
+        </View>
 
-              <TextInput
-                value={url}
-                onChangeText={setUrl}
-                autoFocus
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder="https://drive.google.com/drive/folders/..."
-                placeholderTextColor={palette.muted}
-                style={[
-                  styles.input,
-                  {
-                    color: palette.text,
-                    borderColor: palette.border,
-                    backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                  },
-                ]}
-              />
+        <ScrollView
+          contentContainerStyle={styles.body}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="on-drag"
+        >
+          <TextInput
+            value={url}
+            onChangeText={setUrl}
+            autoCapitalize="none"
+            autoCorrect={false}
+            selectionColor={palette.accent}
+            placeholder="https://drive.google.com/drive/folders/..."
+            placeholderTextColor={palette.muted}
+            style={[
+              styles.input,
+              {
+                color: palette.text,
+                borderColor: palette.border,
+                backgroundColor: palette.surface,
+              },
+            ]}
+          />
 
-              <TouchableOpacity
-                onPress={handleAdd}
-                style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-              >
-                <Text style={[styles.primaryText, { color: palette.accentText }]}>
-                  Thêm link Drive vào hàng đợi
-                </Text>
-              </TouchableOpacity>
-            </GlassCard>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </View>
+          <TouchableOpacity
+            onPress={handleAdd}
+            style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+          >
+            <Text style={[styles.primaryText, { color: palette.accentText }]}>
+              Thêm link Drive vào hàng đợi
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  backdrop: {
+  safe: {
     flex: 1,
-    justifyContent: 'flex-start',
-  },
-  safeTop: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-  },
-  sheet: {
-    padding: 16,
-    gap: 12,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
   title: {
@@ -131,24 +125,28 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   closeBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 12,
     borderWidth: 1,
   },
   closeText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
+  },
+  body: {
+    padding: 16,
+    gap: 14,
   },
   input: {
     borderWidth: 1,
     borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    fontSize: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
   },
   primaryBtn: {
-    paddingVertical: 12,
+    paddingVertical: 13,
     borderRadius: 16,
     alignItems: 'center',
   },

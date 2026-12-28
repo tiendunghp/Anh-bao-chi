@@ -61,8 +61,11 @@ export class PressApiClient {
     await handleResponse(resp);
   }
 
-  async listDriveFolders(accountId: string, query?: string): Promise<DriveFolderInfo[]> {
-    const qs = query ? `?${new URLSearchParams({ q: query }).toString()}` : '';
+  async listDriveFolders(accountId: string, parentId?: string, query?: string): Promise<DriveFolderInfo[]> {
+    const params = new URLSearchParams();
+    if (parentId && parentId !== 'root') params.set('parent_id', parentId);
+    if (query) params.set('q', query);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const resp = await fetch(this.url(`/api/v1/drive/accounts/${encodeURIComponent(accountId)}/folders${qs}`));
     return handleResponse(resp);
   }
@@ -71,11 +74,16 @@ export class PressApiClient {
     accountId: string,
     name: string,
     makePublic: boolean,
+    parentId?: string,
   ): Promise<DriveFolderInfo> {
     const resp = await fetch(this.url(`/api/v1/drive/accounts/${encodeURIComponent(accountId)}/folders`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, make_public: makePublic }),
+      body: JSON.stringify({
+        name,
+        make_public: makePublic,
+        parent_id: parentId && parentId !== 'root' ? parentId : null,
+      }),
     });
     return handleResponse(resp);
   }

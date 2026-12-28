@@ -3,9 +3,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -18,7 +16,13 @@ import {
 
 import { useAppTheme } from '../theme/ThemeContext';
 import { DriveAccountSummary, DriveFolderInfo } from '../types';
-import { GlassCard } from './GlassCard';
+
+export interface BreadcrumbItem {
+  id: string;
+  name: string;
+  web_view_link?: string | null;
+  is_public?: boolean;
+}
 
 interface DriveAccountSheetProps {
   visible: boolean;
@@ -26,8 +30,10 @@ interface DriveAccountSheetProps {
   savedIosClientId: string;
   accounts: DriveAccountSummary[];
   activeAccountId: string | null;
+  browseMode: 'drive' | 'shared';
+  folderStack: BreadcrumbItem[];
   folders: DriveFolderInfo[];
-  activeFolderId: string | null;
+  selectedFolder: DriveFolderInfo | null;
   loadingFolders: boolean;
   onClose: () => void;
   onConnectWithPkce: (iosClientId: string) => Promise<void>;
@@ -35,8 +41,12 @@ interface DriveAccountSheetProps {
   onConnectViaServer: () => Promise<void>;
   onSelectAccount: (accountId: string) => void;
   onRemoveAccount: (accountId: string) => Promise<void>;
+  onSwitchBrowseMode: (mode: 'drive' | 'shared') => void;
+  onOpenSubfolder: (folder: DriveFolderInfo) => void;
+  onNavigateBack: () => void;
+  onNavigateToCrumb: (index: number) => void;
   onSelectFolder: (folder: DriveFolderInfo) => void;
-  onCreateFolder: (name: string, makePublic: boolean) => Promise<void>;
+  onCreateFolder: (name: string, makePublic: boolean, parentId: string) => Promise<void>;
   onToggleFolderPublic: (folder: DriveFolderInfo, nextPublic: boolean) => Promise<void>;
   onRefresh: () => Promise<void>;
 }
@@ -47,8 +57,10 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   savedIosClientId,
   accounts,
   activeAccountId,
+  browseMode,
+  folderStack,
   folders,
-  activeFolderId,
+  selectedFolder,
   loadingFolders,
   onClose,
   onConnectWithPkce,
@@ -56,12 +68,16 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   onConnectViaServer,
   onSelectAccount,
   onRemoveAccount,
+  onSwitchBrowseMode,
+  onOpenSubfolder,
+  onNavigateBack,
+  onNavigateToCrumb,
   onSelectFolder,
   onCreateFolder,
   onToggleFolderPublic,
   onRefresh,
 }) => {
-  const { isGlass, palette } = useAppTheme();
+  const { palette } = useAppTheme();
   const [showConnectForm, setShowConnectForm] = useState(false);
   const [connectMethod, setConnectMethod] = useState<'pkce' | 'token'>('pkce');
   const [iosClientId, setIosClientId] = useState(savedIosClientId);
@@ -83,7 +99,9 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
     }
   }, [visible, accounts.length]);
 
-  const selectedFolder = folders.find((f) => f.id === activeFolderId) || null;
+  const currentCrumb = folderStack[folderStack.length - 1] || { id: 'root', name: 'My Drive' };
+  const isInsideSubfolder = folderStack.length > 1;
+  const breadcrumbPath = folderStack.map((c) => c.name).join(' / ');
 
   const handleConnectDirect = async () => {
     try {
@@ -118,12 +136,29 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
     }
     try {
       setSubmittingFolder(true);
-      await onCreateFolder(trimmed, newFolderPublic);
+      await onCreateFolder(trimmed, newFolderPublic, currentCrumb.id);
       setNewFolderName('');
       setShowCreateFolder(false);
+      Alert.alert('Đã tạo thư mục ✅', `Đã tạo "${trimmed}" bên trong ${currentCrumb.name}.`);
+    } catch (err) {
+      Alert.alert(
+        'Không tạo được thư mục',
+        err instanceof Error ? err.message : 'Google Drive từ chối tạo thư mục.',
+      );
     } finally {
       setSubmittingFolder(false);
     }
+  };
+
+  const handleUseCurrentFolder = () => {
+    if (!isInsideSubfolder) return;
+    onSelectFolder({
+      id: currentCrumb.id,
+      name: currentCrumb.name,
+      web_view_link:
+        currentCrumb.web_view_link || `https://drive.google.com/drive/folders/${currentCrumb.id}`,
+      is_public: Boolean(currentCrumb.is_public),
+    });
   };
 
   const handleCopyLink = async (link: string | null) => {
@@ -133,360 +168,538 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { backgroundColor: palette.sheetBackdrop }]}>
-        <SafeAreaView style={styles.safeTop}>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <GlassCard borderRadius={26} intensity={64} strong style={styles.sheet}>
-              <View style={styles.header}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
-                    Tài khoản &amp; Thư mục Drive
-                  </Text>
-                  <Text style={[styles.sub, { color: palette.muted }]} numberOfLines={1}>
-                    {engineMode === 'device'
-                      ? 'Kết nối trực tiếp từ iPhone (Không cần Server)'
-                      : 'Đang dùng chế độ Máy chủ Backend FastAPI'}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={onClose}
-                  style={[
-                    styles.closeBtn,
-                    {
-                      backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                      borderColor: palette.border,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.closeBtnText, { color: palette.text }]}>Xong</Text>
-                </TouchableOpacity>
-              </View>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+    >
+      <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+        {/* Native Page Sheet Top Header */}
+        <View style={[styles.header, { borderBottomColor: palette.border, backgroundColor: palette.bar }]}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
+              Tài khoản &amp; Thư mục Google Drive
+            </Text>
+            <Text style={[styles.sub, { color: palette.muted }]} numberOfLines={1}>
+              {engineMode === 'device'
+                ? 'Kết nối trực tiếp từ iPhone • Hỗ trợ thư mục con'
+                : 'Chế độ Máy chủ Backend FastAPI'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={onClose}
+            style={[
+              styles.closeBtn,
+              { backgroundColor: palette.surfaceSecondary, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.closeBtnText, { color: palette.text }]}>Xong</Text>
+          </TouchableOpacity>
+        </View>
 
-              <ScrollView
-                style={styles.scroll}
-                contentContainerStyle={styles.scrollContent}
-                keyboardShouldPersistTaps="handled"
-              >
-            {/* Connected Accounts Header (clean non-overflowing buttons) */}
-            <View style={styles.rowBetween}>
-              <Text style={[styles.secLabel, { color: palette.muted }]}>TÀI KHOẢN DRIVE</Text>
-              <View style={styles.rowGap}>
-                <TouchableOpacity onPress={onRefresh}>
-                  <Text style={[styles.actionLink, { color: palette.muted }]}>Làm mới</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => setShowConnectForm((v) => !v)}>
-                  <Text style={[styles.actionLink, { color: palette.accent }]}>
-                    {showConnectForm ? 'Ẩn biểu mẫu' : '+ Thêm tài khoản'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="on-drag"
+        >
+          {/* 1. CONNECTED GOOGLE DRIVE ACCOUNTS */}
+          <View style={styles.rowBetween}>
+            <Text style={[styles.secLabel, { color: palette.muted }]}>TÀI KHOẢN DRIVE</Text>
+            <View style={styles.rowGap}>
+              <TouchableOpacity onPress={onRefresh}>
+                <Text style={[styles.actionLink, { color: palette.muted }]}>Làm mới</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setShowConnectForm((v) => !v)}>
+                <Text style={[styles.actionLink, { color: palette.accent }]}>
+                  {showConnectForm ? 'Ẩn biểu mẫu' : '+ Thêm tài khoản'}
+                </Text>
+              </TouchableOpacity>
             </View>
+          </View>
 
-            {/* Connect New Google Drive Account Form */}
-            {showConnectForm && (
-              <View
-                style={[
-                  styles.connectBox,
-                  {
-                    backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                    borderColor: palette.border,
-                  },
-                ]}
-              >
-                {engineMode === 'server' ? (
+          {showConnectForm && (
+            <View
+              style={[
+                styles.boxCard,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]}
+            >
+              {engineMode === 'server' ? (
+                <TouchableOpacity
+                  disabled={connecting}
+                  onPress={handleConnectDirect}
+                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+                >
+                  <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
+                    {connecting ? 'Đang mở Google OAuth...' : '+ Đăng nhập Google qua Backend'}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <>
+                  <View style={styles.methodRow}>
+                    <TouchableOpacity
+                      onPress={() => setConnectMethod('pkce')}
+                      style={[
+                        styles.methodBtn,
+                        {
+                          backgroundColor:
+                            connectMethod === 'pkce' ? palette.accent : palette.surfaceSecondary,
+                          borderColor:
+                            connectMethod === 'pkce' ? palette.accent : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.methodText,
+                          { color: connectMethod === 'pkce' ? '#ffffff' : palette.text },
+                        ]}
+                      >
+                        Google OAuth (iOS)
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => setConnectMethod('token')}
+                      style={[
+                        styles.methodBtn,
+                        {
+                          backgroundColor:
+                            connectMethod === 'token' ? palette.accent : palette.surfaceSecondary,
+                          borderColor:
+                            connectMethod === 'token' ? palette.accent : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.methodText,
+                          { color: connectMethod === 'token' ? '#ffffff' : palette.text },
+                        ]}
+                      >
+                        Dán Access Token
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {connectMethod === 'pkce' ? (
+                    <>
+                      <TextInput
+                        value={iosClientId}
+                        onChangeText={setIosClientId}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        selectionColor={palette.accent}
+                        placeholder="Dán Google iOS Client ID (xxxx.apps.googleusercontent.com)"
+                        placeholderTextColor={palette.muted}
+                        style={[
+                          styles.input,
+                          {
+                            color: palette.text,
+                            borderColor: palette.border,
+                            backgroundColor: palette.surfaceSecondary,
+                          },
+                        ]}
+                      />
+                      <Text style={[styles.helperText, { color: palette.muted }]}>
+                        Tạo 1 lần miễn phí trên Google Cloud Console → OAuth Client ID (iOS, Bundle ID: vn.letiendung.anhbaochi), bật Google Drive API.
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <TextInput
+                        value={accessToken}
+                        onChangeText={setAccessToken}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        selectionColor={palette.accent}
+                        placeholder="Dán Google OAuth2 Access Token (ya29....)"
+                        placeholderTextColor={palette.muted}
+                        style={[
+                          styles.input,
+                          {
+                            color: palette.text,
+                            borderColor: palette.border,
+                            backgroundColor: palette.surfaceSecondary,
+                          },
+                        ]}
+                      />
+                      <Text style={[styles.helperText, { color: palette.muted }]}>
+                        Lấy token tại developers.google.com/oauthplayground (Drive API v3 + OAuth2 userinfo.email).
+                      </Text>
+                    </>
+                  )}
+
                   <TouchableOpacity
                     disabled={connecting}
                     onPress={handleConnectDirect}
                     style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
                   >
-                    <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
-                      {connecting ? 'Đang mở Google OAuth...' : '+ Đăng nhập Google qua Backend'}
-                    </Text>
-                  </TouchableOpacity>
-                ) : (
-                  <>
-                    <View style={styles.methodRow}>
-                      <TouchableOpacity
-                        onPress={() => setConnectMethod('pkce')}
-                        style={[
-                          styles.methodBtn,
-                          {
-                            backgroundColor:
-                              connectMethod === 'pkce' ? palette.accent : palette.surface,
-                            borderColor:
-                              connectMethod === 'pkce' ? palette.accent : palette.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.methodText,
-                            { color: connectMethod === 'pkce' ? '#ffffff' : palette.text },
-                          ]}
-                        >
-                          Google OAuth (iOS)
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => setConnectMethod('token')}
-                        style={[
-                          styles.methodBtn,
-                          {
-                            backgroundColor:
-                              connectMethod === 'token' ? palette.accent : palette.surface,
-                            borderColor:
-                              connectMethod === 'token' ? palette.accent : palette.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.methodText,
-                            { color: connectMethod === 'token' ? '#ffffff' : palette.text },
-                          ]}
-                        >
-                          Dán Access Token
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    {connectMethod === 'pkce' ? (
-                      <>
-                        <TextInput
-                          value={iosClientId}
-                          onChangeText={setIosClientId}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          placeholder="Dán Google iOS Client ID (xxxx.apps.googleusercontent.com)"
-                          placeholderTextColor={palette.muted}
-                          style={[
-                            styles.input,
-                            {
-                              color: palette.text,
-                              borderColor: palette.border,
-                              backgroundColor: palette.surface,
-                            },
-                          ]}
-                        />
-                        <Text style={[styles.helperText, { color: palette.muted }]}>
-                          Tạo 1 lần miễn phí tại Google Cloud Console → Credentials → OAuth Client ID (loại iOS, Bundle ID: vn.letiendung.anhbaochi), bật Google Drive API.
-                        </Text>
-                      </>
+                    {connecting ? (
+                      <ActivityIndicator color={palette.accentText} />
                     ) : (
-                      <>
-                        <TextInput
-                          value={accessToken}
-                          onChangeText={setAccessToken}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          placeholder="Dán Google OAuth2 Access Token (ya29....)"
-                          placeholderTextColor={palette.muted}
-                          style={[
-                            styles.input,
-                            {
-                              color: palette.text,
-                              borderColor: palette.border,
-                              backgroundColor: palette.surface,
-                            },
-                          ]}
-                        />
-                        <Text style={[styles.helperText, { color: palette.muted }]}>
-                          Có thể lấy nhanh token thử nghiệm tại developers.google.com/oauthplayground (chọn Drive API v3 + OAuth2 userinfo.email).
-                        </Text>
-                      </>
+                      <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
+                        {connectMethod === 'pkce'
+                          ? 'Đăng nhập Gmail / Google Drive'
+                          : 'Xác thực & Kết nối ngay'}
+                      </Text>
                     )}
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
+
+          {accounts.length > 0 && (
+            <View style={styles.listGap}>
+              {accounts.map((acc) => {
+                const active = acc.id === activeAccountId;
+                return (
+                  <View
+                    key={acc.id}
+                    style={[
+                      styles.accountItem,
+                      {
+                        backgroundColor: active ? palette.accent : palette.surface,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <TouchableOpacity
+                      onPress={() => onSelectAccount(acc.id)}
+                      style={styles.accountTouch}
+                    >
+                      <View
+                        style={[
+                          styles.avatar,
+                          {
+                            backgroundColor: active
+                              ? 'rgba(255,255,255,0.22)'
+                              : palette.surfaceSecondary,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.avatarText,
+                            { color: active ? '#ffffff' : palette.text },
+                          ]}
+                        >
+                          {acc.initials}
+                        </Text>
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text
+                          style={[
+                            styles.itemTitle,
+                            { color: active ? '#ffffff' : palette.text },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {acc.email}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.itemSub,
+                            { color: active ? 'rgba(255,255,255,0.84)' : palette.muted },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {acc.display_name}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
 
                     <TouchableOpacity
-                      disabled={connecting}
-                      onPress={handleConnectDirect}
-                      style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                    >
-                      {connecting ? (
-                        <ActivityIndicator color={palette.accentText} />
-                      ) : (
-                        <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
-                          {connectMethod === 'pkce'
-                            ? 'Đăng nhập Gmail / Google Drive'
-                            : 'Xác thực & Kết nối ngay'}
-                        </Text>
-                      )}
-                    </TouchableOpacity>
-                  </>
-                )}
-              </View>
-            )}
-
-            {/* List of Connected Accounts */}
-            {accounts.length > 0 && (
-              <View style={styles.listGap}>
-                {accounts.map((acc) => {
-                  const active = acc.id === activeAccountId;
-                  return (
-                    <View
-                      key={acc.id}
+                      onPress={() => onRemoveAccount(acc.id)}
                       style={[
-                        styles.accountItem,
+                        styles.removePill,
                         {
                           backgroundColor: active
-                            ? palette.accent
-                            : isGlass
-                              ? palette.glassPillFill
-                              : palette.surfaceSecondary,
-                          borderColor: active ? palette.accent : palette.border,
+                            ? 'rgba(255,255,255,0.22)'
+                            : palette.surfaceSecondary,
                         },
                       ]}
                     >
-                      <TouchableOpacity
-                        onPress={() => onSelectAccount(acc.id)}
-                        style={styles.accountTouch}
-                      >
-                        <View
-                          style={[
-                            styles.avatar,
-                            { backgroundColor: active ? 'rgba(255,255,255,0.22)' : palette.surface },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.avatarText,
-                              { color: active ? '#ffffff' : palette.text },
-                            ]}
-                          >
-                            {acc.initials}
-                          </Text>
-                        </View>
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text
-                            style={[
-                              styles.itemTitle,
-                              { color: active ? '#ffffff' : palette.text },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {acc.email}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.itemSub,
-                              { color: active ? 'rgba(255,255,255,0.82)' : palette.muted },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {acc.display_name}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        onPress={() => onRemoveAccount(acc.id)}
+                      <Text
                         style={[
-                          styles.removePill,
-                          {
-                            backgroundColor: active
-                              ? 'rgba(255,255,255,0.2)'
-                              : palette.surface,
-                          },
+                          styles.removePillText,
+                          { color: active ? '#ffffff' : palette.danger },
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.removePillText,
-                            { color: active ? '#ffffff' : palette.danger },
-                          ]}
-                        >
-                          Gỡ
+                        Gỡ
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {/* 2. HIERARCHICAL SUBFOLDER BROWSER & CREATE FOLDER */}
+          {activeAccountId && (
+            <View style={[styles.foldersWrap, { borderTopColor: palette.border }]}>
+              {/* Selected Destination Summary & Public Switch */}
+              {selectedFolder && (
+                <View
+                  style={[
+                    styles.boxCard,
+                    { backgroundColor: palette.surface, borderColor: palette.accent, borderWidth: 1.5 },
+                  ]}
+                >
+                  <View style={styles.rowBetween}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={[styles.secLabel, { color: palette.accent }]}>
+                        THƯ MỤC ĐÍCH ĐANG CHỌN
+                      </Text>
+                      <Text style={[styles.itemTitle, { color: palette.text, marginTop: 2 }]} numberOfLines={1}>
+                        📁 {selectedFolder.name}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={[styles.itemSub, { color: palette.muted, marginBottom: 2 }]}>
+                        {selectedFolder.is_public ? '🌐 Public' : '🔒 Riêng tư'}
+                      </Text>
+                      <Switch
+                        value={selectedFolder.is_public}
+                        onValueChange={(nextVal) => onToggleFolderPublic(selectedFolder, nextVal)}
+                        trackColor={{ false: palette.border, true: palette.accent }}
+                      />
+                    </View>
+                  </View>
+
+                  {selectedFolder.is_public && selectedFolder.web_view_link && (
+                    <View style={[styles.linkRow, { borderTopColor: palette.border }]}>
+                      <Text style={[styles.linkText, { color: palette.muted }]} numberOfLines={1}>
+                        {selectedFolder.web_view_link}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => handleCopyLink(selectedFolder.web_view_link)}
+                        style={[styles.copySmallBtn, { backgroundColor: palette.accent }]}
+                      >
+                        <Text style={{ color: palette.accentText, fontSize: 12, fontWeight: '700' }}>
+                          Copy link
                         </Text>
                       </TouchableOpacity>
                     </View>
-                  );
-                })}
-              </View>
-            )}
+                  )}
+                </View>
+              )}
 
-            {/* Folder Browser & Public Toggle */}
-            {activeAccountId && (
-              <View style={[styles.foldersWrap, { borderTopColor: palette.border }]}>
-                <View style={styles.rowBetween}>
-                  <Text style={[styles.secLabel, { color: palette.muted }]}>THƯ MỤC ĐÍCH</Text>
-                  <TouchableOpacity onPress={() => setShowCreateFolder((v) => !v)}>
-                    <Text style={[styles.actionLink, { color: palette.accent }]}>
-                      + Tạo thư mục
+              {/* Browse Source Tabs: My Drive vs Shared With Me */}
+              <View style={styles.rowBetween}>
+                <View style={styles.tabGroup}>
+                  <TouchableOpacity
+                    onPress={() => onSwitchBrowseMode('drive')}
+                    style={[
+                      styles.tabPill,
+                      {
+                        backgroundColor:
+                          browseMode === 'drive' ? palette.accent : palette.surface,
+                        borderColor: browseMode === 'drive' ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabText,
+                        { color: browseMode === 'drive' ? '#ffffff' : palette.text },
+                      ]}
+                    >
+                      My Drive
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => onSwitchBrowseMode('shared')}
+                    style={[
+                      styles.tabPill,
+                      {
+                        backgroundColor:
+                          browseMode === 'shared' ? palette.accent : palette.surface,
+                        borderColor: browseMode === 'shared' ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabText,
+                        { color: browseMode === 'shared' ? '#ffffff' : palette.text },
+                      ]}
+                    >
+                      Được chia sẻ
                     </Text>
                   </TouchableOpacity>
                 </View>
 
-                {showCreateFolder && (
-                  <View
+                <TouchableOpacity
+                  onPress={() => setShowCreateFolder((v) => !v)}
+                  style={[styles.newFolderToggleBtn, { backgroundColor: palette.accent }]}
+                >
+                  <Text style={{ color: palette.accentText, fontSize: 12, fontWeight: '700' }}>
+                    {showCreateFolder ? 'Đóng' : '+ Tạo thư mục'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Inline Create Folder Box (Clean Native Input — Zero Freeze!) */}
+              {showCreateFolder && (
+                <View
+                  style={[
+                    styles.boxCard,
+                    { backgroundColor: palette.surface, borderColor: palette.accent },
+                  ]}
+                >
+                  <Text style={[styles.itemTitle, { color: palette.text }]}>
+                    Tạo thư mục mới trong: {currentCrumb.name}
+                  </Text>
+                  <TextInput
+                    value={newFolderName}
+                    onChangeText={setNewFolderName}
+                    editable={!submittingFolder}
+                    returnKeyType="done"
+                    onSubmitEditing={handleCreateFolder}
+                    selectionColor={palette.accent}
+                    placeholder="Nhập tên thư mục (VD: SuKien_2812)"
+                    placeholderTextColor={palette.muted}
                     style={[
-                      styles.createBox,
+                      styles.input,
                       {
-                        backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                        color: palette.text,
                         borderColor: palette.border,
+                        backgroundColor: palette.surfaceSecondary,
                       },
                     ]}
-                  >
-                    <TextInput
-                      value={newFolderName}
-                      onChangeText={setNewFolderName}
-                      placeholder="Tên thư mục mới (VD: BaoChi_Public)"
-                      placeholderTextColor={palette.muted}
-                      style={[
-                        styles.input,
-                        { color: palette.text, borderColor: palette.border, backgroundColor: palette.surface },
-                      ]}
+                  />
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.itemSub, { color: palette.text }]}>
+                      Bật Public ngay khi tạo
+                    </Text>
+                    <Switch
+                      value={newFolderPublic}
+                      onValueChange={setNewFolderPublic}
+                      trackColor={{ false: palette.border, true: palette.accent }}
                     />
-                    <View style={styles.rowBetween}>
-                      <Text style={[styles.itemSub, { color: palette.text }]}>
-                        Bật Public ngay khi tạo
-                      </Text>
-                      <Switch
-                        value={newFolderPublic}
-                        onValueChange={setNewFolderPublic}
-                        trackColor={{ false: palette.border, true: palette.accent }}
-                      />
-                    </View>
-                    <TouchableOpacity
-                      disabled={submittingFolder}
-                      onPress={handleCreateFolder}
-                      style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                    >
+                  </View>
+                  <TouchableOpacity
+                    disabled={submittingFolder}
+                    onPress={handleCreateFolder}
+                    style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+                  >
+                    {submittingFolder ? (
+                      <ActivityIndicator color={palette.accentText} />
+                    ) : (
                       <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
-                        {submittingFolder ? 'Đang tạo...' : 'Tạo thư mục trên Google Drive'}
+                        Tạo thư mục ngay
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* Breadcrumb Navigation Bar */}
+              <View
+                style={[
+                  styles.breadcrumbBar,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                ]}
+              >
+                <View style={styles.rowBetween}>
+                  {isInsideSubfolder ? (
+                    <TouchableOpacity
+                      onPress={onNavigateBack}
+                      style={[
+                        styles.backCrumbBtn,
+                        { backgroundColor: palette.surfaceSecondary, borderColor: palette.border },
+                      ]}
+                    >
+                      <Text style={[styles.backCrumbText, { color: palette.text }]}>← Quay lại</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={[styles.secLabel, { color: palette.muted }]}>VỊ TRÍ HIỆN TẠI</Text>
+                  )}
+
+                  {isInsideSubfolder && (
+                    <TouchableOpacity
+                      onPress={handleUseCurrentFolder}
+                      style={[styles.useHereBtn, { backgroundColor: palette.accent }]}
+                    >
+                      <Text style={{ color: palette.accentText, fontSize: 12, fontWeight: '700' }}>
+                        ✓ Chọn thư mục này
                       </Text>
                     </TouchableOpacity>
-                  </View>
-                )}
+                  )}
+                </View>
 
-                {loadingFolders ? (
-                  <View style={styles.loadingWrap}>
-                    <ActivityIndicator color={palette.accent} />
-                    <Text style={[styles.sub, { color: palette.muted }]}>
-                      Đang tải thư mục từ Google Drive...
-                    </Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
+                  <View style={styles.crumbChain}>
+                    {folderStack.map((crumb, idx) => (
+                      <React.Fragment key={`${crumb.id}_${idx}`}>
+                        {idx > 0 && <Text style={{ color: palette.muted, fontSize: 12 }}>/</Text>}
+                        <TouchableOpacity onPress={() => onNavigateToCrumb(idx)}>
+                          <Text
+                            style={[
+                              styles.crumbText,
+                              {
+                                color:
+                                  idx === folderStack.length - 1 ? palette.accent : palette.text,
+                              },
+                            ]}
+                          >
+                            {idx === 0 ? `📂 ${crumb.name}` : crumb.name}
+                          </Text>
+                        </TouchableOpacity>
+                      </React.Fragment>
+                    ))}
                   </View>
-                ) : folders.length === 0 ? (
-                  <Text style={[styles.sub, { color: palette.muted, paddingVertical: 8 }]}>
-                    Chưa có thư mục nào — bấm "+ Tạo thư mục" ở trên.
+                </ScrollView>
+                <Text style={[styles.helperText, { color: palette.muted, marginTop: 4 }]}>
+                  Chạm vào tên thư mục để mở thư mục con bên trong • Chạm "Chọn" để đặt làm đích lưu.
+                </Text>
+              </View>
+
+              {/* Folder List */}
+              {loadingFolders ? (
+                <View style={styles.loadingWrap}>
+                  <ActivityIndicator color={palette.accent} />
+                  <Text style={[styles.sub, { color: palette.muted }]}>
+                    Đang tải thư mục trong {breadcrumbPath}...
                   </Text>
-                ) : (
-                  <View style={styles.listGap}>
-                    {folders.map((folder) => {
-                      const selected = folder.id === activeFolderId;
-                      return (
+                </View>
+              ) : folders.length === 0 ? (
+                <View
+                  style={[
+                    styles.emptyBox,
+                    { backgroundColor: palette.surface, borderColor: palette.border },
+                  ]}
+                >
+                  <Text style={[styles.itemTitle, { color: palette.text }]}>
+                    Không có thư mục con bên trong
+                  </Text>
+                  <Text style={[styles.sub, { color: palette.muted, textAlign: 'center' }]}>
+                    Bạn có thể bấm "+ Tạo thư mục" để tạo thư mục con mới, hoặc bấm "✓ Chọn thư mục này" ở trên.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.listGap}>
+                  {folders.map((folder) => {
+                    const isSelected = selectedFolder?.id === folder.id;
+                    return (
+                      <View
+                        key={folder.id}
+                        style={[
+                          styles.folderRow,
+                          {
+                            backgroundColor: palette.surface,
+                            borderColor: isSelected ? palette.accent : palette.border,
+                            borderWidth: isSelected ? 2 : 1,
+                          },
+                        ]}
+                      >
+                        {/* Tap left side to DRILL INTO SUBFOLDER */}
                         <TouchableOpacity
-                          key={folder.id}
-                          onPress={() => onSelectFolder(folder)}
-                          style={[
-                            styles.folderRow,
-                            {
-                              backgroundColor: isGlass
-                                ? palette.glassPillFill
-                                : palette.surfaceSecondary,
-                              borderColor: selected ? palette.accent : palette.border,
-                              borderWidth: selected ? 2 : 1,
-                            },
-                          ]}
+                          onPress={() => onOpenSubfolder(folder)}
+                          style={styles.folderOpenTouch}
                         >
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={[styles.itemTitle, { color: palette.text }]} numberOfLines={1}>
@@ -498,104 +711,61 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
                                 { color: folder.is_public ? palette.success : palette.muted },
                               ]}
                             >
-                              {folder.is_public ? '🌐 Public (Chia sẻ link)' : '🔒 Riêng tư'}
+                              {folder.is_public ? '🌐 Public' : '🔒 Riêng tư'} • Chạm để mở ›
                             </Text>
                           </View>
+                        </TouchableOpacity>
+
+                        {/* Tap right pill to SELECT AS DESTINATION */}
+                        <TouchableOpacity
+                          onPress={() => onSelectFolder(folder)}
+                          style={[
+                            styles.selectPill,
+                            {
+                              backgroundColor: isSelected
+                                ? palette.accent
+                                : palette.surfaceSecondary,
+                              borderColor: isSelected ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
                           <Text
                             style={[
-                              styles.selectTag,
-                              { color: selected ? palette.accent : palette.muted },
+                              styles.selectPillText,
+                              { color: isSelected ? palette.accentText : palette.text },
                             ]}
                           >
-                            {selected ? 'Đích lưu ✓' : 'Chọn'}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                )}
-
-                {selectedFolder && (
-                  <View
-                    style={[
-                      styles.publicCard,
-                      {
-                        backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                        borderColor: palette.border,
-                      },
-                    ]}
-                  >
-                    <View style={styles.rowBetween}>
-                      <View style={{ flex: 1, paddingRight: 8 }}>
-                        <Text style={[styles.itemTitle, { color: palette.text }]}>
-                          Public thư mục đang chọn
-                        </Text>
-                        <Text style={[styles.itemSub, { color: palette.muted }]}>
-                          Bất kỳ ai có link đều xem &amp; tải ảnh JPG sRGB
-                        </Text>
-                      </View>
-                      <Switch
-                        value={selectedFolder.is_public}
-                        onValueChange={(nextVal) => onToggleFolderPublic(selectedFolder, nextVal)}
-                        trackColor={{ false: palette.border, true: palette.accent }}
-                      />
-                    </View>
-
-                    {selectedFolder.is_public && selectedFolder.web_view_link && (
-                      <View style={[styles.linkRow, { borderTopColor: palette.border }]}>
-                        <Text
-                          style={[styles.linkText, { color: palette.muted }]}
-                          numberOfLines={1}
-                        >
-                          {selectedFolder.web_view_link}
-                        </Text>
-                        <TouchableOpacity
-                          onPress={() => handleCopyLink(selectedFolder.web_view_link)}
-                          style={[styles.copySmallBtn, { backgroundColor: palette.accent }]}
-                        >
-                          <Text style={{ color: palette.accentText, fontSize: 12, fontWeight: '700' }}>
-                            Copy link
+                            {isSelected ? 'Đích ✓' : 'Chọn'}
                           </Text>
                         </TouchableOpacity>
                       </View>
-                    )}
-                  </View>
-                )}
-              </View>
-            )}
-              </ScrollView>
-            </GlassCard>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          )}
+        </ScrollView>
+      </SafeAreaView>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  backdrop: {
+  safe: {
     flex: 1,
-    justifyContent: 'flex-start',
-  },
-  safeTop: {
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    maxHeight: '86%',
-  },
-  sheet: {
-    paddingTop: 14,
-    paddingHorizontal: 14,
-    paddingBottom: 16,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 8,
-    marginBottom: 12,
   },
   title: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
   sub: {
@@ -603,21 +773,19 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   closeBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 12,
     borderWidth: 1,
   },
   closeBtnText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
-  scroll: {
-    maxHeight: 460,
-  },
   scrollContent: {
+    padding: 16,
     gap: 12,
-    paddingBottom: 16,
+    paddingBottom: 40,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -639,8 +807,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  connectBox: {
-    borderRadius: 18,
+  boxCard: {
+    borderRadius: 16,
     borderWidth: 1,
     padding: 12,
     gap: 10,
@@ -651,7 +819,7 @@ const styles = StyleSheet.create({
   },
   methodBtn: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
@@ -664,9 +832,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
+  input: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 14,
+  },
   primaryBtn: {
     paddingHorizontal: 16,
-    paddingVertical: 11,
+    paddingVertical: 12,
     borderRadius: 14,
     alignItems: 'center',
     width: '100%',
@@ -727,42 +902,90 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     gap: 10,
   },
-  createBox: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 12,
-    gap: 10,
+  tabGroup: {
+    flexDirection: 'row',
+    gap: 6,
   },
-  input: {
+  tabPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: 12,
     borderWidth: 1,
+  },
+  tabText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  newFolderToggleBtn: {
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+  },
+  breadcrumbBar: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+  },
+  backCrumbBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  backCrumbText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  useHereBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  crumbChain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  crumbText: {
     fontSize: 13,
+    fontWeight: '700',
   },
   loadingWrap: {
-    paddingVertical: 16,
+    paddingVertical: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 18,
     alignItems: 'center',
     gap: 6,
   },
   folderRow: {
     borderRadius: 16,
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 10,
     paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
-  selectTag: {
+  folderOpenTouch: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 2,
+  },
+  selectPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  selectPillText: {
     fontSize: 12,
     fontWeight: '700',
-  },
-  publicCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 12,
-    gap: 10,
   },
   linkRow: {
     borderTopWidth: StyleSheet.hairlineWidth,

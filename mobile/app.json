@@ -2,7 +2,7 @@
   "expo": {
     "name": "AnhBaoChi",
     "slug": "anh-bao-chi-letiendung",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "orientation": "portrait",
     "scheme": "anhbaochi",
     "icon": "./assets/icon.png",
@@ -16,7 +16,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "vn.letiendung.anhbaochi",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "infoPlist": {
         "CFBundleDisplayName": "Ảnh Báo Chí",
         "NSPhotoLibraryUsageDescription": "Cho phép ứng dụng Ảnh Báo Chí - Lê Tiến Dũng chọn hàng loạt ảnh từ Album điện thoại.",

@@ -25,7 +25,7 @@ import {
 } from '../../modules/press-image-engine';
 import { BatchQueueGrid } from '../components/BatchQueueGrid';
 import { BeforeAfterModal } from '../components/BeforeAfterModal';
-import { DriveAccountSheet } from '../components/DriveAccountSheet';
+import { BreadcrumbItem, DriveAccountSheet } from '../components/DriveAccountSheet';
 import { DriveDestinationCard } from '../components/DriveDestinationCard';
 import { DriveLinkSheet } from '../components/DriveLinkSheet';
 import { ExportSettingsSheet } from '../components/ExportSettingsSheet';
@@ -76,8 +76,10 @@ export const MainScreen: React.FC = () => {
   const [savedIosClientId, setSavedIosClientId] = useState<string>('');
   const [accounts, setAccounts] = useState<DriveAccountSummary[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
+  const [browseMode, setBrowseMode] = useState<'drive' | 'shared'>('drive');
+  const [folderStack, setFolderStack] = useState<BreadcrumbItem[]>([{ id: 'root', name: 'My Drive' }]);
   const [folders, setFolders] = useState<DriveFolderInfo[]>([]);
-  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<DriveFolderInfo | null>(null);
   const [loadingFolders, setLoadingFolders] = useState(false);
 
   // Batch queue state (starts completely empty)
@@ -97,10 +99,7 @@ export const MainScreen: React.FC = () => {
     () => accounts.find((a) => a.id === activeAccountId) || null,
     [accounts, activeAccountId],
   );
-  const activeFolder = useMemo(
-    () => folders.find((f) => f.id === activeFolderId) || null,
-    [folders, activeFolderId],
-  );
+  const activeFolder = selectedFolder;
 
   // Load saved preferences on mount
   useEffect(() => {
@@ -144,7 +143,8 @@ export const MainScreen: React.FC = () => {
       } else if (list.length === 0) {
         setActiveAccountId(null);
         setFolders([]);
-        setActiveFolderId(null);
+        setSelectedFolder(null);
+        setFolderStack([{ id: 'root', name: 'My Drive' }]);
       }
     } catch {
       if (engineMode === 'server') {
@@ -154,17 +154,18 @@ export const MainScreen: React.FC = () => {
   }, [engineMode, api, activeAccountId]);
 
   const loadFoldersForAccount = useCallback(
-    async (accountId: string) => {
+    async (accountId: string, parentId: string = 'root', mode: 'drive' | 'shared' = 'drive') => {
       try {
         setLoadingFolders(true);
         const list =
           engineMode === 'device'
-            ? await listDirectDriveFolders(accountId)
-            : await api.listDriveFolders(accountId);
+            ? await listDirectDriveFolders(accountId, parentId, mode)
+            : await api.listDriveFolders(accountId, parentId);
         setFolders(list);
-        setActiveFolderId((prev) =>
-          prev && list.some((f) => f.id === prev) ? prev : list[0]?.id || null,
-        );
+        setSelectedFolder((prev) => {
+          if (prev) return prev;
+          return list[0] || null;
+        });
       } catch (err) {
         Alert.alert(
           'Không đọc được thư mục Drive',
@@ -181,28 +182,62 @@ export const MainScreen: React.FC = () => {
     refreshAccounts();
   }, [refreshAccounts]);
 
+  const currentParentId = folderStack[folderStack.length - 1]?.id || 'root';
+
   useEffect(() => {
     if (activeAccountId) {
-      loadFoldersForAccount(activeAccountId);
+      loadFoldersForAccount(activeAccountId, currentParentId, browseMode);
     } else {
       setFolders([]);
-      setActiveFolderId(null);
+      setSelectedFolder(null);
     }
-  }, [activeAccountId, loadFoldersForAccount]);
+  }, [activeAccountId, currentParentId, browseMode, loadFoldersForAccount]);
+
+  const handleSelectAccount = (accountId: string) => {
+    setActiveAccountId(accountId);
+    setSelectedFolder(null);
+    setBrowseMode('drive');
+    setFolderStack([{ id: 'root', name: 'My Drive' }]);
+  };
+
+  const handleSwitchBrowseMode = (mode: 'drive' | 'shared') => {
+    setBrowseMode(mode);
+    setFolderStack([{ id: 'root', name: mode === 'shared' ? 'Được chia sẻ' : 'My Drive' }]);
+  };
+
+  const handleOpenSubfolder = (folder: DriveFolderInfo) => {
+    setFolderStack((prev) => [
+      ...prev,
+      {
+        id: folder.id,
+        name: folder.name,
+        web_view_link: folder.web_view_link,
+        is_public: folder.is_public,
+      },
+    ]);
+  };
+
+  const handleNavigateBack = () => {
+    setFolderStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+  };
+
+  const handleNavigateToCrumb = (index: number) => {
+    setFolderStack((prev) => prev.slice(0, index + 1));
+  };
 
   // ---- Google Drive OAuth & Public Folder Actions ----
   const handleConnectWithPkce = async (iosClientId: string) => {
     const acc = await connectGoogleDriveWithPkce(iosClientId);
     setSavedIosClientId(iosClientId.trim());
     await refreshAccounts();
-    setActiveAccountId(acc.id);
+    handleSelectAccount(acc.id);
     Alert.alert('Kết nối thành công ✅', `Đã kết nối tài khoản Google Drive: ${acc.email}`);
   };
 
   const handleConnectWithAccessToken = async (token: string) => {
     const acc = await connectGoogleDriveWithAccessToken(token);
     await refreshAccounts();
-    setActiveAccountId(acc.id);
+    handleSelectAccount(acc.id);
     Alert.alert('Kết nối thành công ✅', `Đã kết nối tài khoản Google Drive: ${acc.email}`);
   };
 
@@ -225,18 +260,14 @@ export const MainScreen: React.FC = () => {
     }
   };
 
-  const handleCreateFolder = async (name: string, makePublic: boolean) => {
+  const handleCreateFolder = async (name: string, makePublic: boolean, parentId: string) => {
     if (!activeAccountId) return;
-    try {
-      const created =
-        engineMode === 'device'
-          ? await createDirectDriveFolder(activeAccountId, name, makePublic)
-          : await api.createDriveFolder(activeAccountId, name, makePublic);
-      setFolders((prev) => [created, ...prev]);
-      setActiveFolderId(created.id);
-    } catch (err) {
-      Alert.alert('Lỗi tạo thư mục', err instanceof Error ? err.message : 'Thao tác thất bại.');
-    }
+    const created =
+      engineMode === 'device'
+        ? await createDirectDriveFolder(activeAccountId, name, makePublic, parentId)
+        : await api.createDriveFolder(activeAccountId, name, makePublic, parentId);
+    setFolders((prev) => [created, ...prev]);
+    setSelectedFolder(created);
   };
 
   const handleToggleFolderPublic = async (folder: DriveFolderInfo, nextPublic: boolean) => {
@@ -247,6 +278,14 @@ export const MainScreen: React.FC = () => {
           ? await toggleDirectFolderPublic(activeAccountId, folder.id, nextPublic)
           : await api.toggleFolderPublic(activeAccountId, folder.id, nextPublic);
       setFolders((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+      setSelectedFolder((prev) => (prev && prev.id === updated.id ? updated : prev));
+      setFolderStack((prev) =>
+        prev.map((c) =>
+          c.id === updated.id
+            ? { ...c, is_public: updated.is_public, web_view_link: updated.web_view_link }
+            : c,
+        ),
+      );
     } catch (err) {
       Alert.alert('Lỗi cập nhật Public', err instanceof Error ? err.message : 'Thao tác thất bại.');
     }
@@ -1033,19 +1072,30 @@ export const MainScreen: React.FC = () => {
         savedIosClientId={savedIosClientId}
         accounts={accounts}
         activeAccountId={activeAccountId}
+        browseMode={browseMode}
+        folderStack={folderStack}
         folders={folders}
-        activeFolderId={activeFolderId}
+        selectedFolder={selectedFolder}
         loadingFolders={loadingFolders}
         onClose={() => setShowDriveAccountSheet(false)}
         onConnectWithPkce={handleConnectWithPkce}
         onConnectWithAccessToken={handleConnectWithAccessToken}
         onConnectViaServer={handleConnectViaServer}
-        onSelectAccount={setActiveAccountId}
+        onSelectAccount={handleSelectAccount}
         onRemoveAccount={handleRemoveDriveAccount}
-        onSelectFolder={(folder) => setActiveFolderId(folder.id)}
+        onSwitchBrowseMode={handleSwitchBrowseMode}
+        onOpenSubfolder={handleOpenSubfolder}
+        onNavigateBack={handleNavigateBack}
+        onNavigateToCrumb={handleNavigateToCrumb}
+        onSelectFolder={(folder) => setSelectedFolder(folder)}
         onCreateFolder={handleCreateFolder}
         onToggleFolderPublic={handleToggleFolderPublic}
-        onRefresh={refreshAccounts}
+        onRefresh={async () => {
+          await refreshAccounts();
+          if (activeAccountId) {
+            await loadFoldersForAccount(activeAccountId, currentParentId, browseMode);
+          }
+        }}
       />
       <BeforeAfterModal
         visible={Boolean(compareItem)}
