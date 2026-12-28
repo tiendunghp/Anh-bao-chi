@@ -16,9 +16,9 @@ const PRESET_DEFINITIONS: Record<
   PresetName,
   { label: string; color_adjust: number; denoise_sharpen: number; skin_smooth: number }
 > = {
-  standard: { label: 'Báo chí chuẩn', color_adjust: 10, denoise_sharpen: 80, skin_smooth: 80 },
-  lowlight: { label: 'Sự kiện tối', color_adjust: 14, denoise_sharpen: 90, skin_smooth: 75 },
-  portrait: { label: 'Chân dung', color_adjust: 10, denoise_sharpen: 75, skin_smooth: 88 },
+  standard: { label: 'Báo chí', color_adjust: 5, denoise_sharpen: 100, skin_smooth: 100 },
+  lowlight: { label: 'Sự kiện tối', color_adjust: 8, denoise_sharpen: 100, skin_smooth: 90 },
+  portrait: { label: 'Chân dung', color_adjust: 5, denoise_sharpen: 90, skin_smooth: 100 },
 };
 
 const POSITIONS: { key: WatermarkPosition; label: string }[] = [
@@ -176,7 +176,7 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
             <View style={{ flex: 1 }}>
               <Text style={[styles.controlLabel, { color: palette.text }]}>Mịn da</Text>
               <Text style={[styles.controlHint, { color: palette.muted }]}>
-                Da trắng hồng mịn màng kiểu Canon • Khóa mắt/mũi/miệng
+                Da trắng hồng kiểu Canon • Tự khử da vàng, đỏ • Khóa mắt/mũi/miệng
               </Text>
             </View>
             <Text style={[styles.sliderVal, { color: palette.text }]}>{options.skin_smooth}%</Text>

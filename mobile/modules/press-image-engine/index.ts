@@ -4,9 +4,9 @@ export interface NativeProcessOptions {
   preset: 'standard' | 'lowlight' | 'portrait';
   autoStraighten: boolean;
   autoLight: boolean;        // Shadows ↑, Highlights ↓ balanced exposure
-  colorAdjust: number;       // 0..100, default 10
-  denoiseSharpen: number;    // 0..100, default 80
-  skinSmooth: number;        // 0..100, default 80 (Canon rosy-fair smooth skin)
+  colorAdjust: number;       // 0..100, default 5
+  denoiseSharpen: number;    // 0..100, default 100
+  skinSmooth: number;        // 0..100, default 100 (anti-yellow/red -> white-pink)
   longEdge: number;          // 0 = keep original
   jpegQuality: number;       // 70..98
   preserveExif: boolean;

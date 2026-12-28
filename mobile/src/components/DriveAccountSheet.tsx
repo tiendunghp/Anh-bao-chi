@@ -26,7 +26,6 @@ export interface BreadcrumbItem {
 
 interface DriveAccountSheetProps {
   visible: boolean;
-  engineMode: 'device' | 'server';
   savedIosClientId: string;
   accounts: DriveAccountSummary[];
   activeAccountId: string | null;
@@ -38,7 +37,6 @@ interface DriveAccountSheetProps {
   onClose: () => void;
   onConnectWithPkce: (iosClientId: string) => Promise<void>;
   onConnectWithAccessToken: (token: string) => Promise<void>;
-  onConnectViaServer: () => Promise<void>;
   onSelectAccount: (accountId: string) => void;
   onRemoveAccount: (accountId: string) => Promise<void>;
   onSwitchBrowseMode: (mode: 'drive' | 'shared') => void;
@@ -53,7 +51,6 @@ interface DriveAccountSheetProps {
 
 export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   visible,
-  engineMode,
   savedIosClientId,
   accounts,
   activeAccountId,
@@ -65,7 +62,6 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   onClose,
   onConnectWithPkce,
   onConnectWithAccessToken,
-  onConnectViaServer,
   onSelectAccount,
   onRemoveAccount,
   onSwitchBrowseMode,
@@ -106,11 +102,6 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   const handleConnectDirect = async () => {
     try {
       setConnecting(true);
-      if (engineMode === 'server') {
-        await onConnectViaServer();
-        setShowConnectForm(false);
-        return;
-      }
       if (connectMethod === 'pkce') {
         await onConnectWithPkce(iosClientId);
       } else {
@@ -182,9 +173,7 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
               Tài khoản &amp; Thư mục Google Drive
             </Text>
             <Text style={[styles.sub, { color: palette.muted }]} numberOfLines={1}>
-              {engineMode === 'device'
-                ? 'Kết nối trực tiếp từ iPhone • Hỗ trợ thư mục con'
-                : 'Chế độ Máy chủ Backend FastAPI'}
+              Kết nối trực tiếp từ iPhone • Hỗ trợ thư mục con
             </Text>
           </View>
           <TouchableOpacity
@@ -226,19 +215,7 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
                 { backgroundColor: palette.surface, borderColor: palette.border },
               ]}
             >
-              {engineMode === 'server' ? (
-                <TouchableOpacity
-                  disabled={connecting}
-                  onPress={handleConnectDirect}
-                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                >
-                  <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
-                    {connecting ? 'Đang mở Google OAuth...' : '+ Đăng nhập Google qua Backend'}
-                  </Text>
-                </TouchableOpacity>
-              ) : (
-                <>
-                  <View style={styles.methodRow}>
+              <View style={styles.methodRow}>
                     <TouchableOpacity
                       onPress={() => setConnectMethod('pkce')}
                       style={[
@@ -346,8 +323,6 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
                       </Text>
                     )}
                   </TouchableOpacity>
-                </>
-              )}
             </View>
           )}
 

@@ -79,7 +79,7 @@ export const BatchQueueGrid: React.FC<BatchQueueGridProps> = ({
                       <View style={[styles.rawPlaceholder, { backgroundColor: palette.surfaceSecondary }]}>
                         <Text style={[styles.rawExt, { color: palette.text }]}>{item.format}</Text>
                         <Text style={[styles.rawSub, { color: palette.muted }]}>
-                          {item.kind === 'drive_link' ? 'Link Drive' : 'RAW Server'}
+                          {item.kind === 'drive_link' ? 'Link Drive' : 'Ảnh RAW'}
                         </Text>
                       </View>
                     )}

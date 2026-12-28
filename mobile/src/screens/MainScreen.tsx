@@ -1,14 +1,13 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as WebBrowser from 'expo-web-browser';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Linking,
   ScrollView,
   Share,
   StyleSheet,
@@ -28,12 +27,10 @@ import { BeforeAfterModal } from '../components/BeforeAfterModal';
 import { BreadcrumbItem, DriveAccountSheet } from '../components/DriveAccountSheet';
 import { DriveDestinationCard } from '../components/DriveDestinationCard';
 import { DriveLinkSheet } from '../components/DriveLinkSheet';
-import { ExportSettingsSheet } from '../components/ExportSettingsSheet';
 import { GlassCard } from '../components/GlassCard';
 import { ProcessingControls } from '../components/ProcessingControls';
-import { ThemeSheet } from '../components/ThemeSheet';
+import { SettingsSheet } from '../components/SettingsSheet';
 import { TopBar } from '../components/TopBar';
-import { DEFAULT_API_BASE_URL, PressApiClient } from '../services/api';
 import {
   connectGoogleDriveWithAccessToken,
   connectGoogleDriveWithPkce,
@@ -48,31 +45,22 @@ import {
 } from '../services/googleDriveDirect';
 import { useAppTheme } from '../theme/ThemeContext';
 import {
-  BackendBatchJob,
   DEFAULT_PROCESSING_OPTIONS,
   DriveAccountSummary,
-  DriveDestination,
   DriveFolderInfo,
   LocalQueueItem,
   ProcessingOptions,
 } from '../types';
 
-const STORAGE_API_URL = 'anhbaochi.apiBaseUrl';
-const STORAGE_ENGINE_MODE = 'anhbaochi.engineMode';
 const RAW_EXTENSIONS = new Set(['CR3', 'CR2', 'ARW', 'NEF', 'DNG', 'RAF', 'ORF', 'RW2', 'PEF', 'SRW']);
 
 export const MainScreen: React.FC = () => {
   const { isGlass, palette } = useAppTheme();
 
-  // Default to standalone on-device iPhone mode (no backend server required!)
-  const [engineMode, setEngineModeState] = useState<'device' | 'server'>('device');
-  const [apiBaseUrl, setApiBaseUrlState] = useState<string>(DEFAULT_API_BASE_URL);
-  const api = useMemo(() => new PressApiClient(apiBaseUrl), [apiBaseUrl]);
-
-  // Processing options (strictly matching finalized defaults: color 20%, denoise 60%, skin 50%, watermark OFF)
+  // Processing options (v1.3.0 defaults: Báo chí, auto_light=true, color=5%, denoise=100%, skin=100%, watermark=false)
   const [options, setOptions] = useState<ProcessingOptions>(DEFAULT_PROCESSING_OPTIONS);
 
-  // Multi-account Google Drive state (starts completely empty until user connects)
+  // Multi-account Google Drive state (direct on iPhone, starts completely empty)
   const [savedIosClientId, setSavedIosClientId] = useState<string>('');
   const [accounts, setAccounts] = useState<DriveAccountSummary[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
@@ -87,13 +75,10 @@ export const MainScreen: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
 
   // Modals / Sheets
-  const [showThemeSheet, setShowThemeSheet] = useState(false);
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [showDriveAccountSheet, setShowDriveAccountSheet] = useState(false);
   const [showDriveLinkSheet, setShowDriveLinkSheet] = useState(false);
   const [compareItem, setCompareItem] = useState<LocalQueueItem | null>(null);
-
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const activeAccount = useMemo(
     () => accounts.find((a) => a.id === activeAccountId) || null,
@@ -101,42 +86,24 @@ export const MainScreen: React.FC = () => {
   );
   const activeFolder = selectedFolder;
 
-  // Load saved preferences on mount
+  const activeFolderUrl = useMemo(() => {
+    if (!activeFolder) return null;
+    return activeFolder.web_view_link || `https://drive.google.com/drive/folders/${activeFolder.id}`;
+  }, [activeFolder]);
+
+  // Load saved Google iOS Client ID on mount
   useEffect(() => {
-    Promise.all([
-      AsyncStorage.getItem(STORAGE_API_URL),
-      AsyncStorage.getItem(STORAGE_ENGINE_MODE),
-      getSavedGoogleIosClientId(),
-    ])
-      .then(([savedUrl, savedMode, savedClientId]) => {
-        if (savedUrl) setApiBaseUrlState(savedUrl);
-        if (savedMode === 'device' || savedMode === 'server') setEngineModeState(savedMode);
+    getSavedGoogleIosClientId()
+      .then((savedClientId) => {
         if (savedClientId) setSavedIosClientId(savedClientId);
       })
       .catch(() => {});
-
-    return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-    };
   }, []);
 
-  const setApiBaseUrl = (url: string) => {
-    setApiBaseUrlState(url);
-    AsyncStorage.setItem(STORAGE_API_URL, url).catch(() => {});
-  };
-
-  const setEngineMode = (mode: 'device' | 'server') => {
-    setEngineModeState(mode);
-    AsyncStorage.setItem(STORAGE_ENGINE_MODE, mode).catch(() => {});
-  };
-
-  // Load connected Google Drive accounts (direct on iPhone or via Backend)
+  // Load connected Google Drive accounts directly from iPhone storage
   const refreshAccounts = useCallback(async () => {
     try {
-      const list =
-        engineMode === 'device'
-          ? await listDirectDriveAccounts()
-          : await api.listDriveAccounts();
+      const list = await listDirectDriveAccounts();
       setAccounts(list);
       if (list.length > 0 && (!activeAccountId || !list.some((a) => a.id === activeAccountId))) {
         setActiveAccountId(list[0].id);
@@ -147,20 +114,15 @@ export const MainScreen: React.FC = () => {
         setFolderStack([{ id: 'root', name: 'My Drive' }]);
       }
     } catch {
-      if (engineMode === 'server') {
-        setAccounts([]);
-      }
+      // Ignore storage read error
     }
-  }, [engineMode, api, activeAccountId]);
+  }, [activeAccountId]);
 
   const loadFoldersForAccount = useCallback(
     async (accountId: string, parentId: string = 'root', mode: 'drive' | 'shared' = 'drive') => {
       try {
         setLoadingFolders(true);
-        const list =
-          engineMode === 'device'
-            ? await listDirectDriveFolders(accountId, parentId, mode)
-            : await api.listDriveFolders(accountId, parentId);
+        const list = await listDirectDriveFolders(accountId, parentId, mode);
         setFolders(list);
         setSelectedFolder((prev) => {
           if (prev) return prev;
@@ -175,7 +137,7 @@ export const MainScreen: React.FC = () => {
         setLoadingFolders(false);
       }
     },
-    [engineMode, api],
+    [],
   );
 
   useEffect(() => {
@@ -241,19 +203,9 @@ export const MainScreen: React.FC = () => {
     Alert.alert('Kết nối thành công ✅', `Đã kết nối tài khoản Google Drive: ${acc.email}`);
   };
 
-  const handleConnectViaServer = async () => {
-    const { auth_url } = await api.getDriveAuthUrl('anhbaochi://oauth-done');
-    await WebBrowser.openAuthSessionAsync(auth_url, 'anhbaochi://oauth-done');
-    await refreshAccounts();
-  };
-
   const handleRemoveDriveAccount = async (accountId: string) => {
     try {
-      if (engineMode === 'device') {
-        await removeDirectDriveAccount(accountId);
-      } else {
-        await api.removeDriveAccount(accountId);
-      }
+      await removeDirectDriveAccount(accountId);
       await refreshAccounts();
     } catch (err) {
       Alert.alert('Lỗi', err instanceof Error ? err.message : 'Không thể gỡ tài khoản.');
@@ -262,10 +214,7 @@ export const MainScreen: React.FC = () => {
 
   const handleCreateFolder = async (name: string, makePublic: boolean, parentId: string) => {
     if (!activeAccountId) return;
-    const created =
-      engineMode === 'device'
-        ? await createDirectDriveFolder(activeAccountId, name, makePublic, parentId)
-        : await api.createDriveFolder(activeAccountId, name, makePublic, parentId);
+    const created = await createDirectDriveFolder(activeAccountId, name, makePublic, parentId);
     setFolders((prev) => [created, ...prev]);
     setSelectedFolder(created);
   };
@@ -273,10 +222,7 @@ export const MainScreen: React.FC = () => {
   const handleToggleFolderPublic = async (folder: DriveFolderInfo, nextPublic: boolean) => {
     if (!activeAccountId) return;
     try {
-      const updated =
-        engineMode === 'device'
-          ? await toggleDirectFolderPublic(activeAccountId, folder.id, nextPublic)
-          : await api.toggleFolderPublic(activeAccountId, folder.id, nextPublic);
+      const updated = await toggleDirectFolderPublic(activeAccountId, folder.id, nextPublic);
       setFolders((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       setSelectedFolder((prev) => (prev && prev.id === updated.id ? updated : prev));
       setFolderStack((prev) =>
@@ -291,10 +237,28 @@ export const MainScreen: React.FC = () => {
     }
   };
 
-  const handleCopyPublicLink = async () => {
-    if (!activeFolder?.web_view_link) return;
-    await Clipboard.setStringAsync(activeFolder.web_view_link);
-    Alert.alert('Đã sao chép', 'Đã sao chép link thư mục Public trên Google Drive.');
+  const handleCopyFolderLink = async () => {
+    if (!activeFolderUrl) return;
+    await Clipboard.setStringAsync(activeFolderUrl);
+    Alert.alert('Đã copy link thư mục ✅', activeFolderUrl);
+  };
+
+  const handleShareFolderLinkToZalo = async () => {
+    if (!activeFolderUrl) return;
+    try {
+      await Clipboard.setStringAsync(activeFolderUrl);
+      const canOpenZalo = await Linking.canOpenURL('zalo://');
+      if (canOpenZalo) {
+        await Linking.openURL('zalo://');
+      } else {
+        await Share.share({ message: activeFolderUrl, url: activeFolderUrl });
+      }
+    } catch (err) {
+      Alert.alert(
+        'Đã copy link thư mục',
+        `Link đã được copy vào bộ nhớ tạm. Hãy dán vào Zalo để gửi:\n${activeFolderUrl}`,
+      );
+    }
   };
 
   // ---- Pick Real Photos (Album JPG/HEIC or Files RAW CR3/ARW/NEF) ----
@@ -387,7 +351,6 @@ export const MainScreen: React.FC = () => {
         type: 'image',
         image_local_uri: asset.uri,
         image_filename: filename,
-        image_id: null,
       },
     }));
   };
@@ -411,28 +374,20 @@ export const MainScreen: React.FC = () => {
     ]);
   };
 
-  const handleCheckServer = async (): Promise<{ ok: boolean; message: string }> => {
-    try {
-      const h = await api.checkHealth();
-      return {
-        ok: true,
-        message: `Kết nối thành công: ${h.app_name} (OAuth Drive: ${h.google_oauth_configured ? 'Sẵn sàng' : 'Chưa cấu hình .env'})`,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        message: `Không kết nối được ${apiBaseUrl} (${err instanceof Error ? err.message : 'Lỗi mạng'})`,
-      };
+  // ---- NATIVE ON-DEVICE IPHONE GPU BATCH ENGINE ----
+  const handleStartBatch = async () => {
+    const pending = queue.filter((q) => q.status === 'queued' || q.status === 'failed');
+    if (!pending.length) {
+      const firstDone = queue.find((q) => q.status === 'done' && q.afterUrl);
+      if (firstDone) setCompareItem(firstDone);
+      return;
     }
-  };
 
-  // ---- NATIVE ON-DEVICE IPHONE GPU BATCH ENGINE (Swift CoreImage + Vision + Direct Drive Upload) ----
-  const runNativeOnDeviceBatch = async (pending: LocalQueueItem[]) => {
     setIsProcessing(true);
     let workingItems: LocalQueueItem[] = [...pending];
 
     try {
-      // 1. If any item is a Google Drive source folder link, download its images directly onto iPhone
+      // 1. Download images from any pasted Google Drive source folder links directly onto iPhone
       const driveLinks = pending.filter((p) => p.kind === 'drive_link' && p.driveSourceUrl);
       if (driveLinks.length > 0) {
         if (!activeAccount) {
@@ -612,8 +567,8 @@ export const MainScreen: React.FC = () => {
       Alert.alert(
         'Hoàn tất xử lý ✅',
         uploadedCount > 0
-          ? `Đã chỉnh xong ${doneCount} ảnh và đẩy ${uploadedCount} ảnh lên Google Drive (${activeFolder?.name}). Chạm ảnh để kiểm tra Before/After.`
-          : `Đã chỉnh xong ${doneCount} ảnh trên iPhone. Bấm "Chia sẻ sang Drive / Zalo" ở dưới hoặc chạm vào ảnh để xem Before/After.`,
+          ? `Đã chỉnh xong ${doneCount} ảnh và đẩy ${uploadedCount} ảnh lên thư mục "${activeFolder?.name}". Link tổng thư mục đã hiện bên dưới để bạn copy hoặc gửi thẳng sang Zalo.`
+          : `Đã chỉnh xong ${doneCount} ảnh trên iPhone. Chạm vào ảnh để xem Before/After hoặc bấm "Chia sẻ trực tiếp sang Google Drive / Zalo".`,
       );
     } catch (err) {
       setIsProcessing(false);
@@ -624,7 +579,7 @@ export const MainScreen: React.FC = () => {
     }
   };
 
-  // ---- Rename an already-processed output file cleanly (updates local path for Share Sheet / Drive) ----
+  // ---- Rename an already-processed output file cleanly ----
   const handleRenameOutput = async (localId: string, newFilename: string) => {
     const targetItem = queue.find((q) => q.localId === localId);
     if (!targetItem) return;
@@ -640,7 +595,7 @@ export const MainScreen: React.FC = () => {
           updatedAfterUrl = destUri;
         }
       } catch {
-        // Keep existing file URI if rename on filesystem fails
+        // Keep existing file URI if rename fails
       }
     }
 
@@ -663,19 +618,7 @@ export const MainScreen: React.FC = () => {
     const doneItems = queue.filter((q) => q.status === 'done' && q.afterUrl);
     if (!doneItems.length) return;
     try {
-      const localUris: string[] = [];
-      for (const item of doneItems) {
-        const src = item.afterUrl!;
-        if (src.startsWith('http://') || src.startsWith('https://')) {
-          const fname = item.outputFilename || `${item.name.replace(/\.[^.]+$/, '')}.jpg`;
-          const target = `${FileSystem.cacheDirectory}${fname}`;
-          const dl = await FileSystem.downloadAsync(src, target);
-          localUris.push(dl.uri);
-        } else {
-          localUris.push(src);
-        }
-      }
-
+      const localUris = doneItems.map((i) => i.afterUrl!);
       if (isNativePressEngineAvailable()) {
         await shareFilesNative(localUris);
       } else if (localUris[0]) {
@@ -689,189 +632,16 @@ export const MainScreen: React.FC = () => {
     }
   };
 
-  // ---- Sync Backend Job Status into Local Queue (Server mode) ----
-  const mergeBackendJob = useCallback(
-    (job: BackendBatchJob) => {
-      setQueue((prev) => {
-        const next = [...prev];
-        job.items.forEach((remote) => {
-          const idx = next.findIndex(
-            (q) =>
-              q.remoteItemId === remote.id ||
-              (q.jobId === job.id && q.name === remote.original_filename),
-          );
-          const mapped: LocalQueueItem = {
-            localId: idx >= 0 ? next[idx].localId : `rem_${remote.id}`,
-            kind: RAW_EXTENSIONS.has(remote.source_format) ? 'raw' : 'image',
-            name: remote.original_filename,
-            format: remote.source_format,
-            uri: idx >= 0 ? next[idx].uri : undefined,
-            jobId: job.id,
-            remoteItemId: remote.id,
-            status: remote.status,
-            stepLabel: remote.step_label,
-            progress: remote.progress,
-            beforeUrl: remote.before_url ? api.absoluteUrl(remote.before_url) : undefined,
-            afterUrl: remote.after_url ? api.absoluteUrl(remote.after_url) : undefined,
-            outputFilename: remote.output_filename || undefined,
-            outputBytes: remote.output_bytes || undefined,
-            rotationAppliedDeg: remote.rotation_applied_deg,
-            facesLocked: remote.faces_locked,
-            textRegionsLocked: remote.text_regions_locked,
-            driveWebLink: remote.drive_web_link || undefined,
-            error: remote.error || undefined,
-          };
-          if (idx >= 0) next[idx] = mapped;
-          else next.push(mapped);
-        });
-        return next;
-      });
-    },
-    [api],
-  );
-
-  // ---- Start Batch Processing (Dispatches to Native iPhone Engine OR Backend FastAPI) ----
-  const handleStartBatch = async () => {
-    const pending = queue.filter((q) => q.status === 'queued' || q.status === 'failed');
-    if (!pending.length) {
-      const firstDone = queue.find((q) => q.status === 'done' && q.afterUrl);
-      if (firstDone) setCompareItem(firstDone);
-      return;
-    }
-
-    if (engineMode === 'device') {
-      await runNativeOnDeviceBatch(pending);
-      return;
-    }
-
-    // Server mode (FastAPI Backend)
-    try {
-      setIsProcessing(true);
-      let effectiveOptions = options;
-
-      if (
-        options.watermark.enabled &&
-        options.watermark.type === 'image' &&
-        options.watermark.image_local_uri &&
-        !options.watermark.image_id
-      ) {
-        const wmRes = await api.uploadWatermarkImage(
-          options.watermark.image_local_uri,
-          options.watermark.image_filename || 'watermark.png',
-        );
-        effectiveOptions = {
-          ...options,
-          watermark: { ...options.watermark, image_id: wmRes.image_id },
-        };
-        setOptions(effectiveOptions);
-      }
-
-      const destination: DriveDestination | null =
-        activeAccount && activeFolder
-          ? {
-              account_id: activeAccount.id,
-              folder_id: activeFolder.id,
-              make_public: activeFolder.is_public,
-            }
-          : null;
-
-      const fileItems = pending.filter((p) => p.kind !== 'drive_link' && p.uri);
-      const driveLinkItems = pending.filter((p) => p.kind === 'drive_link' && p.driveSourceUrl);
-      const createdJobIds: string[] = [];
-
-      if (fileItems.length > 0) {
-        const job = await api.createUploadJob(fileItems, effectiveOptions, destination);
-        createdJobIds.push(job.id);
-        setQueue((prev) =>
-          prev.map((q) => {
-            const matchIdx = fileItems.findIndex((f) => f.localId === q.localId);
-            if (matchIdx === -1) return q;
-            const remote = job.items[matchIdx];
-            return {
-              ...q,
-              jobId: job.id,
-              remoteItemId: remote?.id,
-              status: 'processing',
-              stepLabel: 'Đang xử lý...',
-              progress: 10,
-            };
-          }),
-        );
-      }
-
-      for (const drvItem of driveLinkItems) {
-        const job = await api.createDriveFolderJob(
-          drvItem.driveSourceUrl!,
-          activeAccount?.id || null,
-          effectiveOptions,
-          destination,
-        );
-        createdJobIds.push(job.id);
-        setQueue((prev) => prev.filter((q) => q.localId !== drvItem.localId));
-      }
-
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-      pollTimerRef.current = setInterval(async () => {
-        try {
-          const states = await Promise.all(createdJobIds.map((id) => api.getJob(id)));
-          states.forEach(mergeBackendJob);
-          const allFinished = states.every(
-            (j) =>
-              j.status === 'completed' ||
-              j.status === 'completed_with_errors' ||
-              j.status === 'failed',
-          );
-          if (allFinished) {
-            if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-            setIsProcessing(false);
-            const totalDone = states.reduce((acc, j) => acc + j.completed_items, 0);
-            const failedJob = states.find((j) => j.error);
-            if (failedJob?.error) {
-              Alert.alert('Thông báo xử lý', failedJob.error);
-            } else {
-              Alert.alert(
-                'Hoàn tất xử lý ✅',
-                destination
-                  ? `Đã xuất ${totalDone} ảnh JPG sRGB và đẩy lên Google Drive.`
-                  : `Đã xử lý xong ${totalDone} ảnh JPG sRGB. Chạm vào ảnh để so sánh Before/After.`,
-              );
-            }
-          }
-        } catch {
-          // Ignore transient network drops during polling
-        }
-      }, 900);
-    } catch (err) {
-      setIsProcessing(false);
-      Alert.alert(
-        'Chưa kết nối được Backend API',
-        `${err instanceof Error ? err.message : 'Không thể kết nối máy chủ.'}\n\nBạn có thể chuyển sang chế độ Trực tiếp trên iPhone để xử lý ngay không cần server.`,
-        [
-          {
-            text: 'Chuyển xử lý trên iPhone',
-            onPress: () => {
-              setEngineMode('device');
-              runNativeOnDeviceBatch(pending);
-            },
-          },
-          { text: 'Cấu hình Server', onPress: () => setShowSettingsSheet(true) },
-          { text: 'Đóng', style: 'cancel' },
-        ],
-      );
-    }
-  };
-
   const pendingCount = queue.filter((q) => q.status === 'queued' || q.status === 'failed').length;
+  const doneCount = queue.filter((q) => q.status === 'done' && q.afterUrl).length;
   const doneWithPreview = queue.find((q) => q.status === 'done' && q.afterUrl);
 
   const ctaLabel = isProcessing
-    ? engineMode === 'device'
-      ? 'Đang xử lý trên iPhone GPU...'
-      : 'Đang xử lý trên Server...'
+    ? 'Đang xử lý ảnh trên iPhone...'
     : pendingCount > 0
       ? activeFolder
         ? `Xử lý & Đẩy Drive ${activeFolder.is_public ? '(Public)' : ''} (${pendingCount})`
-        : `Xử lý ảnh JPG sRGB (${pendingCount})`
+        : `Xử lý ảnh JPG (${pendingCount})`
       : doneWithPreview
         ? 'Mở kiểm tra Before / After'
         : 'Thêm ảnh để bắt đầu';
@@ -891,11 +661,7 @@ export const MainScreen: React.FC = () => {
 
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
         <View style={styles.contentWrap}>
-          <TopBar
-            longEdge={options.long_edge}
-            onOpenTheme={() => setShowThemeSheet(true)}
-            onOpenSettings={() => setShowSettingsSheet(true)}
-          />
+          <TopBar onOpenSettings={() => setShowSettingsSheet(true)} />
 
           <ScrollView
             showsVerticalScrollIndicator={false}
@@ -963,9 +729,7 @@ export const MainScreen: React.FC = () => {
                           },
                         ]}
                       >
-                        <Text style={[styles.badgeText, { color: palette.text }]}>
-                          {engineMode === 'device' ? 'Trực tiếp' : 'Server'}
-                        </Text>
+                        <Text style={[styles.badgeText, { color: palette.text }]}>Drive</Text>
                       </View>
                     </View>
                     <View>
@@ -989,10 +753,65 @@ export const MainScreen: React.FC = () => {
                 refreshAccounts();
                 setShowDriveAccountSheet(true);
               }}
-              onCopyPublicLink={handleCopyPublicLink}
+              onCopyPublicLink={handleCopyFolderLink}
             />
 
-            {/* STEP 3: PRESETS, COLOR (20%), DENOISE (60%), SKIN (50%), WATERMARK (OFF DEFAULT) */}
+            {/* RESULT FOLDER LINK CARD (Shown prominently once photos finish processing) */}
+            {doneCount > 0 && activeFolder && activeFolderUrl && !isProcessing && (
+              <GlassCard style={styles.resultCard}>
+                <View style={styles.resultInner}>
+                  <View style={styles.resultHeader}>
+                    <Text style={[styles.resultTitle, { color: palette.success }]}>
+                      ✅ Đã xong {doneCount} ảnh • Thư mục: {activeFolder.name}
+                    </Text>
+                    {!activeFolder.is_public && (
+                      <TouchableOpacity
+                        onPress={() => handleToggleFolderPublic(activeFolder, true)}
+                        style={[styles.enablePubPill, { backgroundColor: palette.accent }]}
+                      >
+                        <Text style={{ color: palette.accentText, fontSize: 12, fontWeight: '700' }}>
+                          Bật Public
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
+                  {/* Tappable Folder Link Box — Tap directly to Copy */}
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPress={handleCopyFolderLink}
+                    style={[
+                      styles.folderLinkBox,
+                      {
+                        backgroundColor: isGlass
+                          ? palette.glassPillFill
+                          : palette.surfaceSecondary,
+                        borderColor: palette.accent,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.folderLinkCaption, { color: palette.muted }]}>
+                      Link tổng thư mục Google Drive (chạm để Copy):
+                    </Text>
+                    <Text style={[styles.folderLinkUrl, { color: palette.accent }]} numberOfLines={2}>
+                      {activeFolderUrl}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {/* Share Folder Link Directly to Zalo (Copy + Open Zalo) */}
+                  <TouchableOpacity
+                    onPress={handleShareFolderLinkToZalo}
+                    style={[styles.zaloBtn, { backgroundColor: '#0068FF' }]}
+                  >
+                    <Text style={styles.zaloBtnText}>
+                      💬 Copy &amp; gửi link thư mục sang Zalo
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </GlassCard>
+            )}
+
+            {/* STEP 3: PRESETS (Báo chí), AUTO-LIGHT, COLOR (5%), DENOISE (100%), MỊN DA (100%), WATERMARK */}
             <ProcessingControls
               options={options}
               onChange={setOptions}
@@ -1012,7 +831,7 @@ export const MainScreen: React.FC = () => {
           {/* STICKY BOTTOM CTA IN THUMB ZONE */}
           <GlassCard borderRadius={22} intensity={52} style={styles.bottomBar}>
             <View style={{ gap: 8 }}>
-              {queue.some((q) => q.status === 'done' && q.afterUrl) && !isProcessing && (
+              {doneCount > 0 && !isProcessing && (
                 <TouchableOpacity
                   onPress={handleShareAllViaSheet}
                   style={[
@@ -1024,8 +843,7 @@ export const MainScreen: React.FC = () => {
                   ]}
                 >
                   <Text style={[styles.shareAllText, { color: palette.accent }]}>
-                    📤 Chia sẻ trực tiếp sang Google Drive / Zalo (
-                    {queue.filter((q) => q.status === 'done' && q.afterUrl).length} ảnh)
+                    📤 Chia sẻ trực tiếp sang Google Drive / Zalo ({doneCount} ảnh)
                   </Text>
                 </TouchableOpacity>
               )}
@@ -1049,26 +867,19 @@ export const MainScreen: React.FC = () => {
       </SafeAreaView>
 
       {/* SHEETS & MODALS */}
-      <ThemeSheet visible={showThemeSheet} onClose={() => setShowThemeSheet(false)} />
+      <SettingsSheet
+        visible={showSettingsSheet}
+        options={options}
+        onChangeOptions={setOptions}
+        onClose={() => setShowSettingsSheet(false)}
+      />
       <DriveLinkSheet
         visible={showDriveLinkSheet}
         onClose={() => setShowDriveLinkSheet(false)}
         onSubmitLink={handleAddDriveLink}
       />
-      <ExportSettingsSheet
-        visible={showSettingsSheet}
-        engineMode={engineMode}
-        options={options}
-        apiBaseUrl={apiBaseUrl}
-        onChangeEngineMode={setEngineMode}
-        onChangeOptions={setOptions}
-        onChangeApiBaseUrl={setApiBaseUrl}
-        onCheckServer={handleCheckServer}
-        onClose={() => setShowSettingsSheet(false)}
-      />
       <DriveAccountSheet
         visible={showDriveAccountSheet}
-        engineMode={engineMode}
         savedIosClientId={savedIosClientId}
         accounts={accounts}
         activeAccountId={activeAccountId}
@@ -1080,7 +891,6 @@ export const MainScreen: React.FC = () => {
         onClose={() => setShowDriveAccountSheet(false)}
         onConnectWithPkce={handleConnectWithPkce}
         onConnectWithAccessToken={handleConnectWithAccessToken}
-        onConnectViaServer={handleConnectViaServer}
         onSelectAccount={handleSelectAccount}
         onRemoveAccount={handleRemoveDriveAccount}
         onSwitchBrowseMode={handleSwitchBrowseMode}
@@ -1100,7 +910,7 @@ export const MainScreen: React.FC = () => {
       <BeforeAfterModal
         visible={Boolean(compareItem)}
         item={compareItem}
-        publicFolderLink={activeFolder?.is_public ? activeFolder.web_view_link : null}
+        publicFolderLink={activeFolderUrl}
         onRenameOutput={handleRenameOutput}
         onClose={() => setCompareItem(null)}
       />
@@ -1168,6 +978,55 @@ const styles = StyleSheet.create({
   inputSub: {
     fontSize: 12,
     marginTop: 2,
+  },
+  resultCard: {
+    marginBottom: 12,
+  },
+  resultInner: {
+    padding: 14,
+    gap: 10,
+  },
+  resultHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  resultTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    flex: 1,
+  },
+  enablePubPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  folderLinkBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  folderLinkCaption: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  folderLinkUrl: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  zaloBtn: {
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zaloBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
   },
   bottomBar: {
     padding: 8,

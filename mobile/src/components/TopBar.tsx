@@ -5,14 +5,11 @@ import { useAppTheme } from '../theme/ThemeContext';
 import { GlassCard } from './GlassCard';
 
 interface TopBarProps {
-  longEdge: number | null;
-  onOpenTheme: () => void;
   onOpenSettings: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ longEdge, onOpenTheme, onOpenSettings }) => {
-  const { isGlass, resolvedMode, palette } = useAppTheme();
-  const themePillLabel = isGlass ? 'Glass' : resolvedMode === 'dark' ? 'Tối' : 'Sáng';
+export const TopBar: React.FC<TopBarProps> = ({ onOpenSettings }) => {
+  const { isGlass, palette } = useAppTheme();
 
   return (
     <GlassCard borderRadius={22} intensity={48} style={styles.container}>
@@ -26,42 +23,25 @@ export const TopBar: React.FC<TopBarProps> = ({ longEdge, onOpenTheme, onOpenSet
               style={[styles.title, { color: palette.text }]}
               numberOfLines={1}
               adjustsFontSizeToFit
-              minimumFontScale={0.82}
+              minimumFontScale={0.85}
             >
               Ảnh Báo Chí - Lê Tiến Dũng
             </Text>
           </View>
         </View>
 
-        <View style={styles.actions}>
-          <TouchableOpacity
-            onPress={onOpenTheme}
-            style={[
-              styles.pill,
-              {
-                backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                borderColor: palette.border,
-              },
-            ]}
-          >
-            <Text style={[styles.pillText, { color: palette.text }]}>{themePillLabel}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={onOpenSettings}
-            style={[
-              styles.pill,
-              {
-                backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                borderColor: palette.border,
-              },
-            ]}
-          >
-            <Text style={[styles.pillText, { color: palette.text }]}>
-              {longEdge ? `${longEdge}px` : 'Gốc'}
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          onPress={onOpenSettings}
+          style={[
+            styles.settingsBtn,
+            {
+              backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <Text style={[styles.settingsText, { color: palette.text }]}>Cài đặt</Text>
+        </TouchableOpacity>
       </View>
     </GlassCard>
   );
@@ -77,12 +57,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    gap: 8,
+    gap: 10,
   },
   brandGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: 10,
     flex: 1,
     minWidth: 0,
   },
@@ -103,22 +83,17 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   title: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  pill: {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
+  settingsBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: 12,
     borderWidth: 1,
   },
-  pillText: {
+  settingsText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });

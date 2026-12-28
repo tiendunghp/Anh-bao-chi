@@ -10,9 +10,9 @@ struct PressProcessOptions: Record {
   @Field var preset: String = "standard"
   @Field var autoStraighten: Bool = true
   @Field var autoLight: Bool = true
-  @Field var colorAdjust: Double = 10.0
-  @Field var denoiseSharpen: Double = 80.0
-  @Field var skinSmooth: Double = 80.0
+  @Field var colorAdjust: Double = 5.0
+  @Field var denoiseSharpen: Double = 100.0
+  @Field var skinSmooth: Double = 100.0
   @Field var longEdge: Int = 2048
   @Field var jpegQuality: Double = 88.0
   @Field var preserveExif: Bool = true
@@ -477,12 +477,37 @@ public class PressImageEngineModule: Module {
     return current
   }
 
-  /// Canon-style bright, rosy, smooth skin ("Mịn da", default 80%) strictly locked outside eyes/eyebrows/nose/lips & text.
+  /// Measure average RGB (0..1) inside the primary face skin region to adaptively neutralize yellow or excessive red casts.
+  private func measureFaceAverageRGB(of image: CIImage, faceRects: [CGRect]) -> (r: Double, g: Double, b: Double) {
+    guard let mainFace = faceRects.max(by: { ($0.width * $0.height) < ($1.width * $1.height) }) else {
+      return (0.65, 0.52, 0.45)
+    }
+    let sampleRect = mainFace.insetBy(dx: mainFace.width * 0.22, dy: mainFace.height * 0.22).intersection(image.extent)
+    guard !sampleRect.isEmpty else { return (0.65, 0.52, 0.45) }
+
+    let avg = image.applyingFilter("CIAreaAverage", parameters: [
+      kCIInputExtentKey: CIVector(cgRect: sampleRect)
+    ])
+    var bitmap = [UInt8](repeating: 0, count: 4)
+    ciContext.render(
+      avg,
+      toBitmap: &bitmap,
+      rowBytes: 4,
+      bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+      format: .RGBA8,
+      colorSpace: srgbSpace
+    )
+    return (Double(bitmap[0]) / 255.0, Double(bitmap[1]) / 255.0, Double(bitmap[2]) / 255.0)
+  }
+
+  /// Canon-style white-pink smooth skin ("Mịn da", default 100%):
+  /// - Smooths blemishes & uneven texture inside skin mask while strictly locking eyes, eyebrows, nose, lips & text.
+  /// - Actively detects & removes yellow cast (da vàng) and excess red/flushed cast (da đỏ) -> clean bright white-pink skin (da trắng hồng).
   private func applyCanonSkinSmoothing(image: CIImage, opts: PressProcessOptions, regions: DetectedRegions) -> CIImage {
     let level = max(0.0, min(100.0, opts.skinSmooth)) / 100.0
     guard level > 0.01, !regions.faceRects.isEmpty else { return image }
 
-    let feather = max(10.0, min(image.extent.width, image.extent.height) * 0.014)
+    let feather = max(10.0, min(image.extent.width, image.extent.height) * 0.015)
     guard let skinMask = buildMaskCIImage(
       size: image.extent.size,
       includeRects: regions.faceRects,
@@ -493,29 +518,52 @@ public class PressImageEngineModule: Module {
       return image
     }
 
-    // 1. Multi-step clean skin softening (smooth blemishes while keeping natural portrait structure)
-    let sigma = 3.2 + level * 3.0
+    // 1. Analyze face color cast to detect yellow skin (high G relative to B) or overly red skin (R >> G)
+    let skinAvg = measureFaceAverageRGB(of: image, faceRects: regions.faceRects)
+    // Yellow cast metric: warm yellow/green tungsten light pushes G high while B drops far below G
+    let yellowExcess = max(0.0, min(0.25, (skinAvg.g - skinAvg.b) - 0.04))
+    // Red/flushed cast metric: sunburn or stage red light pushes R much higher than G
+    let redExcess = max(0.0, min(0.25, (skinAvg.r - skinAvg.g) - 0.10))
+
+    // 2. Clean skin smoothing (silky portrait polish while preserving face contour)
+    let sigma = 3.6 + level * 3.2
     var canonSkin = image
       .clampedToExtent()
       .applyingGaussianBlur(sigma: sigma)
       .cropped(to: image.extent)
 
-    // 2. Canon portrait skin tone: brighter fair luminosity + gentle rosy-pink warmth (removing muddy yellow/green cast)
-    let rGain = 1.0 + 0.055 * level
-    let gGain = 1.0 + 0.026 * level
-    let bGain = 1.0 + 0.036 * level
-    let biasLift = 0.022 * level
-    canonSkin = canonSkin.applyingFilter("CIColorMatrix", parameters: [
-      "inputRVector": CIVector(x: rGain, y: 0, z: 0, w: 0),
-      "inputGVector": CIVector(x: 0, y: gGain, z: 0, w: 0),
-      "inputBVector": CIVector(x: 0, y: 0, z: bGain, w: 0),
-      "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-      "inputBiasVector": CIVector(x: biasLift * 1.15, y: biasLift * 0.92, z: biasLift * 0.98, w: 0)
+    // 3. De-saturate harsh yellow/red cast slightly on skin before lifting into clean white-pink
+    let castPenalty = (yellowExcess + redExcess) * 0.75
+    let skinSat = max(0.76, 1.0 - (0.08 + castPenalty) * level)
+    let skinBright = (0.042 + 0.03 * level) * level
+    canonSkin = canonSkin.applyingFilter("CIColorControls", parameters: [
+      "inputSaturation": skinSat,
+      "inputBrightness": skinBright,
+      "inputContrast": 0.98
     ]).cropped(to: image.extent)
 
-    // Blend cleanly up to 54% at skinSmooth=100% (~43% at default 80%) so skin looks bright, rosy, silky like Canon
-    // while eyes, eyebrows, nose, mouth, and banner text remain 100% untouched.
-    let strength = CGFloat(level * 0.54)
+    // 4. Adaptive Anti-Yellow & Anti-Red matrix -> bright white-pink Canon skin (da trắng hồng)
+    //    - If yellowExcess > 0: cut yellow-green G slightly & lift cool-clean B
+    //    - If redExcess > 0: pull back harsh R while lifting clean G & B
+    //    - Always add soft rosy-white luminance lift (R slightly > B >= G)
+    let rGain = 1.0 + (0.048 - redExcess * 0.42) * level
+    let gGain = 1.0 + (0.024 - yellowExcess * 0.28 + redExcess * 0.16) * level
+    let bGain = 1.0 + (0.056 + yellowExcess * 0.52 + redExcess * 0.24) * level
+
+    let rBias = (0.026 - redExcess * 0.08) * level
+    let gBias = (0.018 - yellowExcess * 0.05) * level
+    let bBias = (0.024 + yellowExcess * 0.09) * level
+
+    canonSkin = canonSkin.applyingFilter("CIColorMatrix", parameters: [
+      "inputRVector": CIVector(x: CGFloat(rGain), y: 0, z: 0, w: 0),
+      "inputGVector": CIVector(x: 0, y: CGFloat(gGain), z: 0, w: 0),
+      "inputBVector": CIVector(x: 0, y: 0, z: CGFloat(bGain), w: 0),
+      "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+      "inputBiasVector": CIVector(x: CGFloat(rBias), y: CGFloat(gBias), z: CGFloat(bBias), w: 0)
+    ]).cropped(to: image.extent)
+
+    // Blend cleanly up to 62% at skinSmooth=100% strictly inside smoothable skin (eyes/eyebrows/nose/lips/text locked 100%)
+    let strength = CGFloat(level * 0.62)
     let scaledMask = skinMask.applyingFilter("CIColorMatrix", parameters: [
       "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
       "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),

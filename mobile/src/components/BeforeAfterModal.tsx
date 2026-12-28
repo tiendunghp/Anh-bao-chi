@@ -6,6 +6,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   SafeAreaView,
@@ -54,7 +55,7 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({
 
   const beforeSrc = item.uri || item.beforeUrl;
   const afterSrc = item.afterUrl;
-  const shareableLink = item.driveWebLink || publicFolderLink;
+  const shareableLink = publicFolderLink || item.driveWebLink;
 
   const applyCustomNameIfChanged = async (): Promise<string> => {
     const cleanStem = editName.trim().replace(/[\\/:*?"<>|]/g, '_');
@@ -114,12 +115,12 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({
     }
   };
 
-  // Share link to Zalo (via iOS Share Sheet / Share API with Drive link, or copy + share)
+  // Copy link and switch directly into Zalo (fallback to iOS Share Sheet if Zalo not installed)
   const handleShareLinkToZalo = async () => {
     if (!shareableLink) {
       Alert.alert(
         'Chưa có link Google Drive',
-        'Ảnh chưa được đẩy lên thư mục Drive Public. Bạn có muốn chia sẻ thẳng file ảnh JPG sang Zalo / Google Drive không?',
+        'Ảnh chưa được đẩy lên thư mục Drive. Bạn có muốn chia sẻ thẳng file ảnh JPG sang Zalo / Google Drive không?',
         [
           { text: 'Chia sẻ ảnh sang Zalo / Drive', onPress: handleShareFileViaSheet },
           { text: 'Đóng', style: 'cancel' },
@@ -128,12 +129,16 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({
       return;
     }
     try {
-      const fname = await applyCustomNameIfChanged();
+      await applyCustomNameIfChanged();
       await Clipboard.setStringAsync(shareableLink);
-      const msg = `Ảnh báo chí (${fname}): ${shareableLink}`;
-      await Share.share({ message: msg, url: shareableLink, title: fname });
+      const canOpenZalo = await Linking.canOpenURL('zalo://');
+      if (canOpenZalo) {
+        await Linking.openURL('zalo://');
+      } else {
+        await Share.share({ message: shareableLink, url: shareableLink });
+      }
     } catch (err) {
-      Alert.alert('Lỗi chia sẻ link', err instanceof Error ? err.message : 'Không thể mở chia sẻ.');
+      Alert.alert('Lỗi chia sẻ sang Zalo', err instanceof Error ? err.message : 'Không thể mở Zalo.');
     }
   };
 

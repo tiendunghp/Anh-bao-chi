@@ -2,7 +2,7 @@
   "expo": {
     "name": "AnhBaoChi",
     "slug": "anh-bao-chi-letiendung",
-    "version": "1.2.1",
+    "version": "1.3.0",
     "orientation": "portrait",
     "scheme": "anhbaochi",
     "icon": "./assets/icon.png",
@@ -16,13 +16,14 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "vn.letiendung.anhbaochi",
-      "buildNumber": "4",
+      "buildNumber": "5",
       "infoPlist": {
         "CFBundleDisplayName": "Ảnh Báo Chí",
         "NSPhotoLibraryUsageDescription": "Cho phép ứng dụng Ảnh Báo Chí - Lê Tiến Dũng chọn hàng loạt ảnh từ Album điện thoại.",
         "NSPhotoLibraryAddUsageDescription": "Cho phép lưu ảnh JPG sRGB đã xử lý vào Album điện thoại.",
         "NSCameraUsageDescription": "Cho phép chụp ảnh báo chí trực tiếp để đưa vào hàng đợi xử lý.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": ["zalo"]
       }
     },
     "android": {
