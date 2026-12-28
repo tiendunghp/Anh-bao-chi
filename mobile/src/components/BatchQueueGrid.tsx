@@ -73,7 +73,7 @@ export const BatchQueueGrid: React.FC<BatchQueueGridProps> = ({
               >
                 <GlassCard borderRadius={18}>
                   <View style={styles.thumbBox}>
-                    {previewUri && item.kind !== 'raw' && item.kind !== 'drive_link' ? (
+                    {previewUri && (item.status === 'done' || (item.kind !== 'raw' && item.kind !== 'drive_link')) ? (
                       <Image source={{ uri: previewUri }} style={styles.thumbImg} resizeMode="cover" />
                     ) : (
                       <View style={[styles.rawPlaceholder, { backgroundColor: palette.surfaceSecondary }]}>

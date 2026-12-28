@@ -15,8 +15,10 @@ import { GlassCard } from './GlassCard';
 
 interface ExportSettingsSheetProps {
   visible: boolean;
+  engineMode: 'device' | 'server';
   options: ProcessingOptions;
   apiBaseUrl: string;
+  onChangeEngineMode: (mode: 'device' | 'server') => void;
   onChangeOptions: (next: ProcessingOptions) => void;
   onChangeApiBaseUrl: (url: string) => void;
   onCheckServer: () => Promise<{ ok: boolean; message: string }>;
@@ -32,8 +34,10 @@ const SIZES: { label: string; value: number | null }[] = [
 
 export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
   visible,
+  engineMode,
   options,
   apiBaseUrl,
+  onChangeEngineMode,
   onChangeOptions,
   onChangeApiBaseUrl,
   onCheckServer,
@@ -60,7 +64,7 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={[styles.title, { color: palette.text }]}>
-              Chuẩn xuất ảnh &amp; Máy chủ API
+              Chuẩn xuất ảnh &amp; Động cơ xử lý
             </Text>
             <TouchableOpacity
               onPress={onClose}
@@ -74,6 +78,61 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
             >
               <Text style={[styles.closeText, { color: palette.text }]}>Xong</Text>
             </TouchableOpacity>
+          </View>
+
+          {/* Engine Mode Selector */}
+          <View style={styles.block}>
+            <Text style={[styles.label, { color: palette.muted }]}>CHẾ ĐỘ XỬ LÝ &amp; KẾT NỐI</Text>
+            <View style={styles.sizeRow}>
+              <TouchableOpacity
+                onPress={() => onChangeEngineMode('device')}
+                style={[
+                  styles.modeBtn,
+                  {
+                    backgroundColor:
+                      engineMode === 'device'
+                        ? palette.accent
+                        : isGlass
+                          ? palette.glassPillFill
+                          : palette.surfaceSecondary,
+                    borderColor: engineMode === 'device' ? palette.accent : palette.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.sizeText,
+                    { color: engineMode === 'device' ? palette.accentText : palette.text },
+                  ]}
+                >
+                  📱 Trực tiếp trên iPhone
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => onChangeEngineMode('server')}
+                style={[
+                  styles.modeBtn,
+                  {
+                    backgroundColor:
+                      engineMode === 'server'
+                        ? palette.accent
+                        : isGlass
+                          ? palette.glassPillFill
+                          : palette.surfaceSecondary,
+                    borderColor: engineMode === 'server' ? palette.accent : palette.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.sizeText,
+                    { color: engineMode === 'server' ? palette.accentText : palette.text },
+                  ]}
+                >
+                  ☁️ Máy chủ FastAPI
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           <View style={styles.block}>
@@ -133,54 +192,56 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
             />
           </View>
 
-          <View style={styles.block}>
-            <Text style={[styles.label, { color: palette.muted }]}>
-              ĐỊA CHỈ BACKEND FASTAPI (RAW &amp; GOOGLE DRIVE)
-            </Text>
-            <View style={styles.apiRow}>
-              <TextInput
-                value={apiBaseUrl}
-                onChangeText={(v) => {
-                  setServerNote(null);
-                  onChangeApiBaseUrl(v);
-                }}
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder="http://192.168.1.10:8000"
-                placeholderTextColor={palette.muted}
-                style={[
-                  styles.input,
-                  {
-                    flex: 1,
-                    color: palette.text,
-                    borderColor: palette.border,
-                    backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
-                  },
-                ]}
-              />
-              <TouchableOpacity
-                disabled={checking}
-                onPress={handleTest}
-                style={[styles.testBtn, { backgroundColor: palette.accent }]}
-              >
-                {checking ? (
-                  <ActivityIndicator size="small" color={palette.accentText} />
-                ) : (
-                  <Text style={[styles.testBtnText, { color: palette.accentText }]}>Kiểm tra</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-            {serverNote && (
-              <Text
-                style={[
-                  styles.statusNote,
-                  { color: serverNote.ok ? palette.success : palette.danger },
-                ]}
-              >
-                {serverNote.message}
+          {engineMode === 'server' && (
+            <View style={styles.block}>
+              <Text style={[styles.label, { color: palette.muted }]}>
+                ĐỊA CHỈ BACKEND FASTAPI
               </Text>
-            )}
-          </View>
+              <View style={styles.apiRow}>
+                <TextInput
+                  value={apiBaseUrl}
+                  onChangeText={(v) => {
+                    setServerNote(null);
+                    onChangeApiBaseUrl(v);
+                  }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="http://192.168.1.10:8000"
+                  placeholderTextColor={palette.muted}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      color: palette.text,
+                      borderColor: palette.border,
+                      backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+                    },
+                  ]}
+                />
+                <TouchableOpacity
+                  disabled={checking}
+                  onPress={handleTest}
+                  style={[styles.testBtn, { backgroundColor: palette.accent }]}
+                >
+                  {checking ? (
+                    <ActivityIndicator size="small" color={palette.accentText} />
+                  ) : (
+                    <Text style={[styles.testBtnText, { color: palette.accentText }]}>Kiểm tra</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+              {serverNote && (
+                <Text
+                  style={[
+                    styles.statusNote,
+                    { color: serverNote.ok ? palette.success : palette.danger },
+                  ]}
+                >
+                  {serverNote.message}
+                </Text>
+              )}
+            </View>
+          )}
 
           <View
             style={[
@@ -191,15 +252,16 @@ export const ExportSettingsSheet: React.FC<ExportSettingsSheetProps> = ({
               },
             ]}
           >
-            <Text style={[styles.infoTitle, { color: palette.text }]}>Chuẩn kỹ thuật cố định:</Text>
-            <Text style={[styles.infoLine, { color: palette.muted }]}>
-              • Convert ICC Profile → sRGB IEC61966-2.1 (đồng nhất web báo điện tử)
+            <Text style={[styles.infoTitle, { color: palette.text }]}>
+              {engineMode === 'device'
+                ? 'Động cơ iPhone Native (CoreImage + Vision GPU):'
+                : 'Động cơ Backend FastAPI (OpenCV + LibRaw):'}
             </Text>
             <Text style={[styles.infoLine, { color: palette.muted }]}>
-              • JPG chất lượng 88% (4:4:4 giữ chữ nét), bảo toàn EXIF/IPTC gốc
+              • Giải mã RAW (CR3/ARW/NEF/DNG) &amp; HEIC/JPG, cân thẳng an toàn, cân sáng &amp; màu sắc, khử nhiễu/nét, mịn da khóa mắt/mũi/miệng &amp; chữ
             </Text>
             <Text style={[styles.infoLine, { color: palette.muted }]}>
-              • Hỗ trợ xử lý nhanh ngay trên iPhone (JPG/HEIC) nếu chưa kết nối Server
+              • Xuất JPG hệ màu sRGB IEC61966-2.1 (88%), giữ nguyên EXIF gốc &amp; đẩy thẳng lên Google Drive
             </Text>
           </View>
         </GlassCard>
@@ -234,7 +296,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   title: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
   },
   closeBtn: {
@@ -258,6 +320,14 @@ const styles = StyleSheet.create({
   sizeRow: {
     flexDirection: 'row',
     gap: 8,
+  },
+  modeBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
   },
   sizeBtn: {
     flex: 1,

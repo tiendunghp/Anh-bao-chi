@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,13 +19,17 @@ import { GlassCard } from './GlassCard';
 
 interface DriveAccountSheetProps {
   visible: boolean;
+  engineMode: 'device' | 'server';
+  savedIosClientId: string;
   accounts: DriveAccountSummary[];
   activeAccountId: string | null;
   folders: DriveFolderInfo[];
   activeFolderId: string | null;
   loadingFolders: boolean;
   onClose: () => void;
-  onConnectNewAccount: () => Promise<void>;
+  onConnectWithPkce: (iosClientId: string) => Promise<void>;
+  onConnectWithAccessToken: (token: string) => Promise<void>;
+  onConnectViaServer: () => Promise<void>;
   onSelectAccount: (accountId: string) => void;
   onRemoveAccount: (accountId: string) => Promise<void>;
   onSelectFolder: (folder: DriveFolderInfo) => void;
@@ -36,13 +40,17 @@ interface DriveAccountSheetProps {
 
 export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   visible,
+  engineMode,
+  savedIosClientId,
   accounts,
   activeAccountId,
   folders,
   activeFolderId,
   loadingFolders,
   onClose,
-  onConnectNewAccount,
+  onConnectWithPkce,
+  onConnectWithAccessToken,
+  onConnectViaServer,
   onSelectAccount,
   onRemoveAccount,
   onSelectFolder,
@@ -51,12 +59,53 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
   onRefresh,
 }) => {
   const { isGlass, palette } = useAppTheme();
+  const [showConnectForm, setShowConnectForm] = useState(false);
+  const [connectMethod, setConnectMethod] = useState<'pkce' | 'token'>('pkce');
+  const [iosClientId, setIosClientId] = useState(savedIosClientId);
+  const [accessToken, setAccessToken] = useState('');
+  const [connecting, setConnecting] = useState(false);
+
   const [showCreateFolder, setShowCreateFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderPublic, setNewFolderPublic] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingFolder, setSubmittingFolder] = useState(false);
+
+  useEffect(() => {
+    if (savedIosClientId) setIosClientId(savedIosClientId);
+  }, [savedIosClientId]);
+
+  useEffect(() => {
+    if (visible && accounts.length === 0) {
+      setShowConnectForm(true);
+    }
+  }, [visible, accounts.length]);
 
   const selectedFolder = folders.find((f) => f.id === activeFolderId) || null;
+
+  const handleConnectDirect = async () => {
+    try {
+      setConnecting(true);
+      if (engineMode === 'server') {
+        await onConnectViaServer();
+        setShowConnectForm(false);
+        return;
+      }
+      if (connectMethod === 'pkce') {
+        await onConnectWithPkce(iosClientId);
+      } else {
+        await onConnectWithAccessToken(accessToken);
+        setAccessToken('');
+      }
+      setShowConnectForm(false);
+    } catch (err) {
+      Alert.alert(
+        'Kết nối Google Drive chưa thành công',
+        err instanceof Error ? err.message : 'Vui lòng kiểm tra lại thông tin xác thực.',
+      );
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   const handleCreateFolder = async () => {
     const trimmed = newFolderName.trim();
@@ -65,12 +114,12 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
       return;
     }
     try {
-      setSubmitting(true);
+      setSubmittingFolder(true);
       await onCreateFolder(trimmed, newFolderPublic);
       setNewFolderName('');
       setShowCreateFolder(false);
     } finally {
-      setSubmitting(false);
+      setSubmittingFolder(false);
     }
   };
 
@@ -86,12 +135,14 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
         <GlassCard borderRadius={28} intensity={64} strong style={styles.sheet}>
           <View style={styles.handle} />
           <View style={styles.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: palette.text }]}>
-                Tài khoản &amp; Thư mục Google Drive
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
+                Tài khoản &amp; Thư mục Drive
               </Text>
-              <Text style={[styles.sub, { color: palette.muted }]}>
-                Kết nối nhiều tài khoản Drive &amp; bật Public thư mục đích
+              <Text style={[styles.sub, { color: palette.muted }]} numberOfLines={1}>
+                {engineMode === 'device'
+                  ? 'Kết nối trực tiếp từ iPhone (Không cần Server)'
+                  : 'Đang dùng chế độ Máy chủ Backend FastAPI'}
               </Text>
             </View>
             <TouchableOpacity
@@ -109,49 +160,157 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
           </View>
 
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-            {/* Connected Accounts Section */}
+            {/* Connected Accounts Header (clean non-overflowing buttons) */}
             <View style={styles.rowBetween}>
-              <Text style={[styles.secLabel, { color: palette.muted }]}>
-                TÀI KHOẢN GOOGLE DRIVE
-              </Text>
+              <Text style={[styles.secLabel, { color: palette.muted }]}>TÀI KHOẢN DRIVE</Text>
               <View style={styles.rowGap}>
                 <TouchableOpacity onPress={onRefresh}>
                   <Text style={[styles.actionLink, { color: palette.muted }]}>Làm mới</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={onConnectNewAccount}>
+                <TouchableOpacity onPress={() => setShowConnectForm((v) => !v)}>
                   <Text style={[styles.actionLink, { color: palette.accent }]}>
-                    + Kết nối Google OAuth
+                    {showConnectForm ? 'Ẩn biểu mẫu' : '+ Thêm tài khoản'}
                   </Text>
                 </TouchableOpacity>
               </View>
             </View>
 
-            {accounts.length === 0 ? (
+            {/* Connect New Google Drive Account Form */}
+            {showConnectForm && (
               <View
                 style={[
-                  styles.emptyBox,
+                  styles.connectBox,
                   {
                     backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
                     borderColor: palette.border,
                   },
                 ]}
               >
-                <Text style={[styles.emptyTitle, { color: palette.text }]}>
-                  Chưa có tài khoản Google Drive nào
-                </Text>
-                <Text style={[styles.sub, { color: palette.muted, textAlign: 'center' }]}>
-                  Bấm nút bên dưới để đăng nhập Google OAuth và chọn thư mục lưu ảnh JPG sRGB.
-                </Text>
-                <TouchableOpacity
-                  onPress={onConnectNewAccount}
-                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                >
-                  <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
-                    + Kết nối tài khoản Google Drive
-                  </Text>
-                </TouchableOpacity>
+                {engineMode === 'server' ? (
+                  <TouchableOpacity
+                    disabled={connecting}
+                    onPress={handleConnectDirect}
+                    style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+                  >
+                    <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
+                      {connecting ? 'Đang mở Google OAuth...' : '+ Đăng nhập Google qua Backend'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <>
+                    <View style={styles.methodRow}>
+                      <TouchableOpacity
+                        onPress={() => setConnectMethod('pkce')}
+                        style={[
+                          styles.methodBtn,
+                          {
+                            backgroundColor:
+                              connectMethod === 'pkce' ? palette.accent : palette.surface,
+                            borderColor:
+                              connectMethod === 'pkce' ? palette.accent : palette.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.methodText,
+                            { color: connectMethod === 'pkce' ? '#ffffff' : palette.text },
+                          ]}
+                        >
+                          Google OAuth (iOS)
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => setConnectMethod('token')}
+                        style={[
+                          styles.methodBtn,
+                          {
+                            backgroundColor:
+                              connectMethod === 'token' ? palette.accent : palette.surface,
+                            borderColor:
+                              connectMethod === 'token' ? palette.accent : palette.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.methodText,
+                            { color: connectMethod === 'token' ? '#ffffff' : palette.text },
+                          ]}
+                        >
+                          Dán Access Token
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {connectMethod === 'pkce' ? (
+                      <>
+                        <TextInput
+                          value={iosClientId}
+                          onChangeText={setIosClientId}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          placeholder="Dán Google iOS Client ID (xxxx.apps.googleusercontent.com)"
+                          placeholderTextColor={palette.muted}
+                          style={[
+                            styles.input,
+                            {
+                              color: palette.text,
+                              borderColor: palette.border,
+                              backgroundColor: palette.surface,
+                            },
+                          ]}
+                        />
+                        <Text style={[styles.helperText, { color: palette.muted }]}>
+                          Tạo 1 lần miễn phí tại Google Cloud Console → Credentials → OAuth Client ID (loại iOS, Bundle ID: vn.letiendung.anhbaochi), bật Google Drive API.
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <TextInput
+                          value={accessToken}
+                          onChangeText={setAccessToken}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          placeholder="Dán Google OAuth2 Access Token (ya29....)"
+                          placeholderTextColor={palette.muted}
+                          style={[
+                            styles.input,
+                            {
+                              color: palette.text,
+                              borderColor: palette.border,
+                              backgroundColor: palette.surface,
+                            },
+                          ]}
+                        />
+                        <Text style={[styles.helperText, { color: palette.muted }]}>
+                          Có thể lấy nhanh token thử nghiệm tại developers.google.com/oauthplayground (chọn Drive API v3 + OAuth2 userinfo.email).
+                        </Text>
+                      </>
+                    )}
+
+                    <TouchableOpacity
+                      disabled={connecting}
+                      onPress={handleConnectDirect}
+                      style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+                    >
+                      {connecting ? (
+                        <ActivityIndicator color={palette.accentText} />
+                      ) : (
+                        <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
+                          {connectMethod === 'pkce'
+                            ? 'Đăng nhập Gmail / Google Drive'
+                            : 'Xác thực & Kết nối ngay'}
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </>
+                )}
               </View>
-            ) : (
+            )}
+
+            {/* List of Connected Accounts */}
+            {accounts.length > 0 && (
               <View style={styles.listGap}>
                 {accounts.map((acc) => {
                   const active = acc.id === activeAccountId;
@@ -241,12 +400,10 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
             {activeAccountId && (
               <View style={[styles.foldersWrap, { borderTopColor: palette.border }]}>
                 <View style={styles.rowBetween}>
-                  <Text style={[styles.secLabel, { color: palette.muted }]}>
-                    THƯ MỤC ĐÍCH TRÊN TÀI KHOẢN NÀY
-                  </Text>
+                  <Text style={[styles.secLabel, { color: palette.muted }]}>THƯ MỤC ĐÍCH</Text>
                   <TouchableOpacity onPress={() => setShowCreateFolder((v) => !v)}>
                     <Text style={[styles.actionLink, { color: palette.accent }]}>
-                      + Tạo thư mục mới
+                      + Tạo thư mục
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -264,7 +421,7 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
                     <TextInput
                       value={newFolderName}
                       onChangeText={setNewFolderName}
-                      placeholder="Tên thư mục mới (VD: BaoChi_2812_Public)"
+                      placeholder="Tên thư mục mới (VD: BaoChi_Public)"
                       placeholderTextColor={palette.muted}
                       style={[
                         styles.input,
@@ -282,12 +439,12 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
                       />
                     </View>
                     <TouchableOpacity
-                      disabled={submitting}
+                      disabled={submittingFolder}
                       onPress={handleCreateFolder}
                       style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
                     >
                       <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
-                        {submitting ? 'Đang tạo...' : 'Tạo thư mục trên Google Drive'}
+                        {submittingFolder ? 'Đang tạo...' : 'Tạo thư mục trên Google Drive'}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -302,7 +459,7 @@ export const DriveAccountSheet: React.FC<DriveAccountSheetProps> = ({
                   </View>
                 ) : folders.length === 0 ? (
                   <Text style={[styles.sub, { color: palette.muted, paddingVertical: 8 }]}>
-                    Chưa có thư mục nào — bấm "+ Tạo thư mục mới" ở trên.
+                    Chưa có thư mục nào — bấm "+ Tạo thư mục" ở trên.
                   </Text>
                 ) : (
                   <View style={styles.listGap}>
@@ -411,7 +568,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    maxHeight: '86%',
+    maxHeight: '88%',
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
     paddingTop: 10,
@@ -430,11 +587,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
     marginBottom: 12,
   },
   title: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
   },
   sub: {
@@ -452,11 +609,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scroll: {
-    maxHeight: 540,
+    maxHeight: 560,
   },
   scrollContent: {
     gap: 12,
-    paddingBottom: 12,
+    paddingBottom: 16,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -478,20 +635,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  emptyBox: {
+  connectBox: {
     borderRadius: 18,
     borderWidth: 1,
-    padding: 16,
-    alignItems: 'center',
+    padding: 12,
+    gap: 10,
+  },
+  methodRow: {
+    flexDirection: 'row',
     gap: 8,
   },
-  emptyTitle: {
-    fontSize: 14,
+  methodBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  methodText: {
+    fontSize: 12,
     fontWeight: '700',
+  },
+  helperText: {
+    fontSize: 12,
+    lineHeight: 17,
   },
   primaryBtn: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 14,
     alignItems: 'center',
     width: '100%',
@@ -562,7 +733,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 10,
     fontSize: 13,
   },
   loadingWrap: {
