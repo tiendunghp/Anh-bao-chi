@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Ảnh Báo Chí - Lê Tiến Dũng",
+    "slug": "anh-bao-chi-letiendung",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "anhbaochi",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "vn.letiendung.anhbaochi",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Cho phép ứng dụng chọn hàng loạt ảnh báo chí từ Album điện thoại.",
+        "NSPhotoLibraryAddUsageDescription": "Cho phép lưu ảnh JPG sRGB đã xử lý vào Album điện thoại."
+      }
+    },
+    "android": {
+      "package": "vn.letiendung.anhbaochi",
+      "permissions": [
+        "READ_MEDIA_IMAGES",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cho phép ứng dụng truy cập Album để chọn ảnh báo chí xử lý hàng loạt."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Cho phép truy cập thư viện ảnh.",
+          "savePhotosPermission": "Cho phép lưu ảnh JPG sRGB sau xử lý vào Album."
+        }
+      ]
+    ]
+  }
+}
