@@ -16,11 +16,11 @@ on:
       runner:
         description: 'GitHub macOS runner'
         type: choice
-        default: macos-latest
+        default: macos-26-intel
         options:
-          - macos-latest
           - macos-26-intel
           - macos-15
+          - macos-latest
 
 permissions:
   contents: write
@@ -32,7 +32,7 @@ concurrency:
 jobs:
   build-ios-ipa:
     name: Build & Package AnhBaoChi-iOS-Unsigned.ipa (macOS)
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 75
     env:
       LANG: en_US.UTF-8
@@ -87,6 +87,9 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
             | tee build_ios.log | tail -n 120
 
       - name: Package & Verify AnhBaoChi-iOS-Unsigned.ipa
