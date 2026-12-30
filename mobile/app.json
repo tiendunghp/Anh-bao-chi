@@ -1,0 +1,64 @@
+{
+  "expo": {
+    "name": "AnhBaoChi",
+    "slug": "anh-bao-chi-letiendung",
+    "version": "1.9.0",
+    "orientation": "portrait",
+    "scheme": "anhbaochi",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": false,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0c2e82"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "vn.letiendung.anhbaochi",
+      "buildNumber": "15",
+      "infoPlist": {
+        "CFBundleDisplayName": "Ảnh Báo Chí",
+        "NSPhotoLibraryUsageDescription": "Cho phép ứng dụng Ảnh Báo Chí - Lê Tiến Dũng chọn hàng loạt ảnh từ Album điện thoại.",
+        "NSPhotoLibraryAddUsageDescription": "Cho phép lưu ảnh JPG sRGB đã xử lý vào Album điện thoại.",
+        "NSCameraUsageDescription": "Cho phép chụp ảnh báo chí trực tiếp để đưa vào hàng đợi xử lý.",
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": ["zalo"],
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLSchemes": [
+              "anhbaochi"
+            ]
+          }
+        ]
+      }
+    },
+    "android": {
+      "package": "vn.letiendung.anhbaochi",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0c2e82"
+      },
+      "permissions": [
+        "READ_MEDIA_IMAGES",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cho phép ứng dụng truy cập Album để chọn ảnh báo chí xử lý hàng loạt."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Cho phép truy cập thư viện ảnh.",
+          "savePhotosPermission": "Cho phép lưu ảnh JPG sRGB sau xử lý vào Album."
+        }
+      ]
+    ]
+  }
+}
