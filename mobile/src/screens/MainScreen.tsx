@@ -545,6 +545,7 @@ export const MainScreen: React.FC = () => {
           let origBytes = item.originalBytes ?? item.sizeBytes;
           let requestedLongEdge: number | null = options.long_edge;
           let jpegQualityApplied = options.jpeg_quality;
+          let smallPhotoAutoMax = Boolean(origBytes && origBytes > 0 && origBytes < 3 * 1024 * 1024);
           let iccProfile = 'sRGB IEC61966-2.1';
           let sourceExif: PhotoExifInfo | undefined;
           let outputExif: PhotoExifInfo | undefined;
@@ -557,6 +558,8 @@ export const MainScreen: React.FC = () => {
               preset: options.preset,
               autoStraighten: options.auto_straighten,
               autoLight: options.auto_light,
+              shadowLift: options.shadow_lift,
+              highlightRecover: options.highlight_recover,
               colorTempK: options.color_temp_k ?? 0,
               dehaze: options.dehaze,
               colorAdjust: options.color_adjust,
@@ -592,6 +595,7 @@ export const MainScreen: React.FC = () => {
             origBytes = res.originalBytes || origBytes;
             requestedLongEdge = res.requestedLongEdge > 0 ? res.requestedLongEdge : null;
             jpegQualityApplied = res.jpegQualityApplied || options.jpeg_quality;
+            smallPhotoAutoMax = Boolean(res.smallPhotoAutoMax);
             iccProfile = res.iccProfile || 'sRGB IEC61966-2.1';
             sourceExif = res.sourceExif;
             outputExif = res.outputExif;
@@ -599,11 +603,15 @@ export const MainScreen: React.FC = () => {
             facesLocked = res.facesLocked;
             textRegionsLocked = res.textRegionsLocked;
           } else {
-            const actions: ImageManipulator.Action[] = options.long_edge
-              ? [{ resize: { width: options.long_edge } }]
+            const effLongEdge = smallPhotoAutoMax ? null : options.long_edge;
+            const effQuality = smallPhotoAutoMax ? 100 : options.jpeg_quality;
+            requestedLongEdge = effLongEdge;
+            jpegQualityApplied = effQuality;
+            const actions: ImageManipulator.Action[] = effLongEdge
+              ? [{ resize: { width: effLongEdge } }]
               : [];
             const manip = await ImageManipulator.manipulateAsync(item.uri, actions, {
-              compress: Math.max(0.7, Math.min(1.0, options.jpeg_quality / 100)),
+              compress: Math.max(0.7, Math.min(1.0, effQuality / 100)),
               format: ImageManipulator.SaveFormat.JPEG,
             });
             const info = await FileSystem.getInfoAsync(manip.uri);
@@ -666,6 +674,7 @@ export const MainScreen: React.FC = () => {
                     originalBytes: origBytes,
                     requestedLongEdge,
                     jpegQualityApplied,
+                    smallPhotoAutoMax,
                     iccProfile,
                     sourceExif,
                     outputExif,

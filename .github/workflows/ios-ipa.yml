@@ -12,7 +12,7 @@ on:
       release_tag:
         description: 'Tag GitHub Release để đính kèm file .ipa'
         type: string
-        default: 'v1.9.0'
+        default: 'v1.10.0'
       runner:
         description: 'GitHub macOS runner'
         type: choice
@@ -37,8 +37,8 @@ jobs:
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
-      RELEASE_TAG: ${{ inputs.release_tag || 'v1.9.0' }}
-      IPA_FILENAME: AnhBaoChi-iOS-Unsigned-${{ inputs.release_tag || 'v1.9.0' }}.ipa
+      RELEASE_TAG: ${{ inputs.release_tag || 'v1.10.0' }}
+      IPA_FILENAME: AnhBaoChi-iOS-Unsigned-${{ inputs.release_tag || 'v1.10.0' }}.ipa
       EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
 
     steps:
@@ -123,7 +123,7 @@ jobs:
       - name: Upload Versioned Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AnhBaoChi-iOS-Unsigned-${{ inputs.release_tag || 'v1.9.0' }}
+          name: AnhBaoChi-iOS-Unsigned-${{ inputs.release_tag || 'v1.10.0' }}
           path: ${{ env.IPA_FILENAME }}
           retention-days: 30
 
@@ -189,7 +189,7 @@ jobs:
         if: steps.sign.outputs.has_signed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: AnhBaoChi-iOS-Signed-${{ inputs.release_tag || 'v1.9.0' }}
+          name: AnhBaoChi-iOS-Signed-${{ inputs.release_tag || 'v1.10.0' }}
           path: ${{ runner.temp }}/SignedExport/*.ipa
           retention-days: 30
 

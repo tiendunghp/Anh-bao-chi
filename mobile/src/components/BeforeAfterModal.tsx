@@ -327,8 +327,9 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({
     (item.outputWidth && item.outputHeight
       ? Math.max(item.outputWidth, item.outputHeight)
       : undefined);
-  const requestedEdgeLabel =
-    item.requestedLongEdge && item.requestedLongEdge > 0
+  const requestedEdgeLabel = item.smallPhotoAutoMax
+    ? 'Gốc (Tự động: ảnh <3MB)'
+    : item.requestedLongEdge && item.requestedLongEdge > 0
       ? `${item.requestedLongEdge} px`
       : 'Gốc (100%)';
 

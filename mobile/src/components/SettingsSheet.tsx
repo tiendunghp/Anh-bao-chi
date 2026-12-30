@@ -133,6 +133,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             <Text style={[styles.activeSpecText, { color: palette.text }]}>
               Cạnh dài: {options.long_edge ? `${options.long_edge}px` : 'Gốc (giữ nguyên 100%)'} • Chất lượng JPG: {options.jpeg_quality}% • Hệ màu sRGB • Giữ EXIF gốc
             </Text>
+            <Text style={[styles.helperHint, { color: palette.success, fontWeight: '600' }]}>
+              🛡️ Tự động bảo vệ: Ảnh đầu vào &lt; 3 MB luôn xuất kích thước Gốc &amp; 100% JPG sRGB.
+            </Text>
           </View>
 
           {/* 1. LONG EDGE OUTPUT SIZE (8 PRESETS + CUSTOM PX) */}

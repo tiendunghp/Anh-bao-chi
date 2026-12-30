@@ -11,16 +11,18 @@ struct PressProcessOptions: Record {
   @Field var preset: String = "standard"
   @Field var autoStraighten: Bool = true
   @Field var autoLight: Bool = true
-  @Field var colorTempK: Double = 0.0
+  @Field var shadowLift: Double = 30.0
+  @Field var highlightRecover: Double = 30.0
+  @Field var colorTempK: Double = 4800.0
   @Field var dehaze: Double = 10.0
-  @Field var colorAdjust: Double = 5.0
+  @Field var colorAdjust: Double = 10.0
   @Field var denoise: Double = 80.0
-  @Field var sharpen: Double = 80.0
-  @Field var texture: Double = 30.0
-  @Field var clarity: Double = 25.0
+  @Field var sharpen: Double = 10.0
+  @Field var texture: Double = 5.0
+  @Field var clarity: Double = 5.0
   @Field var skinBrighten: Double = 20.0
-  @Field var skinSmooth: Double = 80.0
-  @Field var blemishRemoval: Double = 0.0
+  @Field var skinSmooth: Double = 50.0
+  @Field var blemishRemoval: Double = 30.0
   @Field var faceContour: Double = 0.0
   @Field var makeup: Double = 0.0
   @Field var reduceLowLightCast: Bool = true
@@ -493,7 +495,19 @@ public class PressImageEngineModule: Module {
   /// - Only pulls back bright highlights (Highlights ↓) when highlights are genuinely hot; keeps whites crisp white.
   /// - In "lowlight" ("Sự kiện tối"), gives extra shadow priority and gentle clean brightness lift for dim halls.
   private func applyAutoExposureBalance(image: CIImage, stats: LightingStats, opts: PressProcessOptions) -> CIImage {
-    guard opts.autoLight else { return image }
+    if !opts.autoLight {
+      let shadowLevel = max(0.0, min(100.0, opts.shadowLift)) / 100.0
+      let highlightLevel = max(0.0, min(100.0, opts.highlightRecover)) / 100.0
+      guard shadowLevel > 0.005 || highlightLevel > 0.005 else { return image }
+
+      let shadowAmt = shadowLevel * 0.72
+      let highlightAmt = 1.0 - highlightLevel * 0.62
+      return image.applyingFilter("CIHighlightShadowAdjust", parameters: [
+        "inputShadowAmount": shadowAmt,
+        "inputHighlightAmount": highlightAmt,
+        "inputRadius": 2.5
+      ]).cropped(to: image.extent)
+    }
     var current = image
     let isLowLightPreset = (opts.preset == "lowlight")
 
@@ -1299,8 +1313,9 @@ public class PressImageEngineModule: Module {
       "inputColorSpace": srgbSpace
     ]).cropped(to: extent)
 
-    // 1. NHẶT MỤN (Deterministic spot-healing via Median + Lighten strictly inside smoothable face skin)
+    // 1. XOÁ MỤN, MỤN RUỒI (Deterministic spot-healing for both red acne & small dark moles inside smoothable face skin)
     if blemishLevel > 0.01 {
+      let resScale = max(1.0, max(size.width, size.height) / 2048.0)
       let feather = max(8.0, min(size.width, size.height) * 0.014)
       if let faceSkinZone = buildMaskCIImage(
         size: size,
@@ -1309,18 +1324,27 @@ public class PressImageEngineModule: Module {
         ovalInclude: true,
         feather: feather
       ) {
+        // Close tiny dark mole holes inside skin regions while keeping eyes/eyebrows/lips/hair excluded by faceSkinZone
+        let dilatedSkinMask = pixelSkinMask
+          .clampedToExtent()
+          .applyingFilter("CIMorphologyMaximum", parameters: [
+            kCIInputRadiusKey: 4.0 * resScale
+          ])
+          .cropped(to: extent)
+
         let spotMask = faceSkinZone.applyingFilter("CIMultiplyCompositing", parameters: [
-          kCIInputBackgroundImageKey: pixelSkinMask
+          kCIInputBackgroundImageKey: dilatedSkinMask
         ]).cropped(to: extent)
 
-        // Two-pass median removes small 2-6px dark/red acne blemishes while keeping edges crisp
+        // Multi-pass median heals small dark moles & red pimples while keeping facial contours sharp
         let med1 = current.applyingFilter("CIMedianFilter").cropped(to: extent)
         let med2 = med1.applyingFilter("CIMedianFilter").cropped(to: extent)
-        let healedSpots = med2.applyingFilter("CILightenBlendMode", parameters: [
+        let med3 = med2.applyingFilter("CIMedianFilter").cropped(to: extent)
+        let healedSpots = med3.applyingFilter("CILightenBlendMode", parameters: [
           kCIInputBackgroundImageKey: current
         ]).cropped(to: extent)
 
-        let strength = CGFloat(blemishLevel * 0.72)
+        let strength = CGFloat(blemishLevel * 0.78)
         let scaledSpotMask = spotMask.applyingFilter("CIColorMatrix", parameters: [
           "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
           "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),
@@ -1641,6 +1665,10 @@ public class PressImageEngineModule: Module {
   private func processImage(inputUri: String, opts: PressProcessOptions) throws -> [String: Any] {
     let inputUrl = resolveFileURL(inputUri)
     let originalBytes = (try? FileManager.default.attributesOfItem(atPath: inputUrl.path)[.size] as? Int) ?? 0
+    let isSmallPhoto = (originalBytes > 0 && originalBytes < 3 * 1024 * 1024)
+    let effectiveLongEdge = isSmallPhoto ? 0 : opts.longEdge
+    let effectiveJpegQuality = isSmallPhoto ? 100.0 : opts.jpegQuality
+
     let (loadedImage, sourceMetadata) = try loadSourceImageAndMetadata(from: inputUrl)
 
     let originalWidth = Int(loadedImage.extent.width.rounded())
@@ -1669,17 +1697,17 @@ public class PressImageEngineModule: Module {
     working = applyColorTemperature(image: working, opts: opts)
 
     // STEP 3: Resize to target press long edge in Linear space BEFORE dehaze/denoise/skin/portrait/sharpen
-    // When opts.longEdge == 0 ("Gốc"), original resolution is preserved 100%.
+    // When effectiveLongEdge == 0 ("Gốc", or auto-enforced for photos < 3MB), original resolution is preserved 100%.
     let preW = working.extent.width
     let preH = working.extent.height
-    working = resizeIfNeeded(image: working, longEdge: opts.longEdge)
+    working = resizeIfNeeded(image: working, longEdge: effectiveLongEdge)
     if working.extent.width != preW || working.extent.height != preH {
       let sx = working.extent.width / max(1.0, preW)
       let sy = working.extent.height / max(1.0, preH)
       regions = scaleRegions(regions, sx: sx, sy: sy)
     }
 
-    // STEP 4..9: Dehaze -> Color -> Denoise -> Skin -> Portrait Retouch -> Subject Detail & Output Sharpen
+    // STEP 4..9: Dehaze -> Color -> Denoise -> Skin -> Portrait/Blemish Retouch -> Subject Detail & Output Sharpen
     working = applyDehaze(image: working, opts: opts)
     working = applyColorAdjustment(image: working, opts: opts)
     working = applyDenoise(image: working, opts: opts, regions: regions)
@@ -1710,8 +1738,8 @@ public class PressImageEngineModule: Module {
       throw NSError(domain: "PressImageEngine", code: 1003, userInfo: [NSLocalizedDescriptionKey: "Không thể tạo tệp JPG đầu ra."])
     }
 
-    // Allow full 70..100% JPEG quality (1.0 = maximum studio quality with no aggressive compression)
-    let clampedQualityPct = max(70.0, min(100.0, opts.jpegQuality))
+    // Allow full 70..100% JPEG quality (auto-forced to 100% for input photos < 3MB)
+    let clampedQualityPct = max(70.0, min(100.0, effectiveJpegQuality))
     let qualityFactor = clampedQualityPct / 100.0
 
     var saveProps: [CFString: Any] = [
@@ -1789,8 +1817,9 @@ public class PressImageEngineModule: Module {
       "originalHeight": originalHeight,
       "originalLongEdge": originalLongEdge,
       "originalBytes": originalBytes,
-      "requestedLongEdge": opts.longEdge,
+      "requestedLongEdge": effectiveLongEdge,
       "jpegQualityApplied": Int(clampedQualityPct.rounded()),
+      "smallPhotoAutoMax": isSmallPhoto,
       "rotationAppliedDeg": rotationApplied,
       "facesLocked": regions.faceRects.count,
       "textRegionsLocked": regions.textRects.count,

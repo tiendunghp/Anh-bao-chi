@@ -4,28 +4,30 @@ export interface NativeProcessOptions {
   preset: 'standard' | 'lowlight' | 'portrait';
   autoStraighten: boolean;
   autoLight: boolean;          // Shadows ↑, Highlights ↓ balanced exposure
-  colorTempK: number;          // 0 = keep original WB; 2800..7500 = Kelvin WB (default 4800 in lowlight & portrait)
+  shadowLift: number;          // 0..100, default 30 (used when autoLight is false)
+  highlightRecover: number;    // 0..100, default 30 (used when autoLight is false)
+  colorTempK: number;          // 0 = keep original WB; 2800..7500 = Kelvin WB (default 4800)
   dehaze: number;              // 0..100, default 10 (Khử khói - mù / Dehaze)
-  colorAdjust: number;         // 0..100, default 5
-  denoise: number;             // 0..100, default 80
-  sharpen: number;             // 0..100, default 80 (subject-selective sharpening)
-  texture: number;             // 0..100, default 30 (Chi tiết bề mặt / Texture)
-  clarity: number;             // 0..100, default 25 (Độ trong nổi khối / Clarity)
+  colorAdjust: number;         // 0..100, default 10
+  denoise: number;             // 0..100, default 80 (95 in lowlight)
+  sharpen: number;             // 0..100, default 10 (subject-selective sharpening)
+  texture: number;             // 0..100, default 5 (Chi tiết bề mặt / Texture)
+  clarity: number;             // 0..100, default 5 (Độ trong nổi khối / Clarity)
   skinBrighten: number;        // 0..100, default 20 (Orange channel luminance lift)
-  skinSmooth: number;          // 0..100, default 80 (50 in portrait)
-  blemishRemoval: number;      // 0..100, default 0 (50 in portrait — Nhặt mụn)
+  skinSmooth: number;          // 0..100, default 50
+  blemishRemoval: number;      // 0..100, default 30 (Xoá mụn, mụn ruồi on all tabs)
   faceContour: number;         // 0..100, default 0 (30 in portrait — Đánh khối mặt)
   makeup: number;              // 0..100, default 0 (30 in portrait — Trang điểm)
   reduceLowLightCast: boolean; // default true: reduce red & yellow cast on skin when low-light
-  longEdge: number;          // 0 = keep original
-  jpegQuality: number;       // 70..100 (default 95)
+  longEdge: number;            // 0 = keep original
+  jpegQuality: number;         // 70..100 (default 95; auto 100% + Gốc for photos < 3MB)
   preserveExif: boolean;
   watermarkEnabled: boolean;
   watermarkType: 'text' | 'image';
   watermarkText: string;
   watermarkImageUri: string;
   watermarkPosition: 'br' | 'bl' | 'tr' | 'tl';
-  watermarkOpacity: number;  // 20..100
+  watermarkOpacity: number;    // 20..100
   outputFilename: string;
 }
 
@@ -58,6 +60,7 @@ export interface NativeProcessResult {
   originalBytes: number;
   requestedLongEdge: number;
   jpegQualityApplied: number;
+  smallPhotoAutoMax: boolean;
   rotationAppliedDeg: number;
   facesLocked: number;
   textRegionsLocked: number;

@@ -16,6 +16,8 @@ const PRESET_DEFINITIONS: Record<
   PresetName,
   {
     label: string;
+    shadow_lift: number;
+    highlight_recover: number;
     color_temp_k: number | null;
     dehaze: number;
     color_adjust: number;
@@ -33,48 +35,54 @@ const PRESET_DEFINITIONS: Record<
 > = {
   standard: {
     label: 'Báo chí',
+    shadow_lift: 30,
+    highlight_recover: 30,
     color_temp_k: 4800,
     dehaze: 10,
     color_adjust: 10,
     denoise: 80,
     sharpen: 10,
-    texture: 20,
-    clarity: 10,
+    texture: 5,
+    clarity: 5,
     skin_brighten: 20,
     skin_smooth: 50,
-    blemish_removal: 0,
+    blemish_removal: 30,
     face_contour: 0,
     makeup: 0,
     reduce_lowlight_cast: true,
   },
   lowlight: {
     label: 'Sự kiện tối',
+    shadow_lift: 30,
+    highlight_recover: 30,
     color_temp_k: 4800,
     dehaze: 10,
     color_adjust: 10,
     denoise: 95,
     sharpen: 10,
-    texture: 20,
-    clarity: 10,
+    texture: 5,
+    clarity: 5,
     skin_brighten: 22,
     skin_smooth: 50,
-    blemish_removal: 0,
+    blemish_removal: 30,
     face_contour: 0,
     makeup: 0,
     reduce_lowlight_cast: true,
   },
   portrait: {
     label: 'Chân dung',
+    shadow_lift: 30,
+    highlight_recover: 30,
     color_temp_k: 4800,
     dehaze: 10,
     color_adjust: 10,
     denoise: 80,
     sharpen: 10,
-    texture: 20,
-    clarity: 10,
+    texture: 5,
+    clarity: 5,
     skin_brighten: 20,
     skin_smooth: 50,
-    blemish_removal: 50,
+    blemish_removal: 30,
     face_contour: 30,
     makeup: 30,
     reduce_lowlight_cast: true,
@@ -102,6 +110,8 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
       preset,
       auto_straighten: true,
       auto_light: true,
+      shadow_lift: def.shadow_lift,
+      highlight_recover: def.highlight_recover,
       color_temp_k: def.color_temp_k,
       dehaze: def.dehaze,
       color_adjust: def.color_adjust,
@@ -176,12 +186,12 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
         <View style={styles.switchRow}>
           <View style={styles.switchLabelWrap}>
             <Text style={[styles.controlLabel, { color: palette.text }]}>
-              Cân ánh sáng môi trường (ưu tiên trước)
+              Cân ánh sáng môi trường tự động
             </Text>
             <Text style={[styles.controlHint, { color: palette.muted }]}>
               {options.preset === 'lowlight'
-                ? 'Ưu tiên kéo sáng Shadows & tăng sáng nhẹ sự kiện thiếu sáng, giữ Highlights'
-                : 'Tăng sáng vùng tối (Shadows ↑), giảm cháy sáng (Highlights ↓) trước khi chỉnh'}
+                ? 'Ưu tiên kéo sáng Shadows & tăng sáng nhẹ sự kiện tối; tắt để chỉnh thủ công bên dưới'
+                : 'Tự động cân Shadows ↑ / Highlights ↓; tắt để chỉnh 2 thanh thủ công bên dưới'}
             </Text>
           </View>
           <Switch
@@ -189,6 +199,81 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
             onValueChange={(v) => onChange({ ...options, auto_light: v })}
             trackColor={{ false: palette.border, true: palette.accent }}
           />
+        </View>
+
+        {/* Manual Shadow & Highlight Sliders (ONLY editable when auto_light is OFF; default 30%) */}
+        <View
+          style={[
+            styles.manualLightPanel,
+            {
+              backgroundColor: isGlass ? palette.glassPillFill : palette.surfaceSecondary,
+              borderColor: options.auto_light ? palette.border : palette.accent,
+              opacity: options.auto_light ? 0.52 : 1,
+            },
+          ]}
+        >
+          <View style={styles.headerRow}>
+            <Text
+              style={[
+                styles.sectionTitle,
+                { color: options.auto_light ? palette.muted : palette.accent },
+              ]}
+            >
+              CHỈNH SÁNG THỦ CÔNG
+            </Text>
+            <Text
+              style={[
+                styles.controlHint,
+                { color: options.auto_light ? palette.muted : palette.success, fontWeight: '600' },
+              ]}
+            >
+              {options.auto_light ? '🔒 Đang khóa (tắt tự động để chỉnh)' : '🔓 Đang bật thủ công'}
+            </Text>
+          </View>
+
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={[styles.controlLabel, { color: palette.text }]}>
+                Tăng vùng tối (Shadow)
+              </Text>
+              <Text style={[styles.sliderVal, { color: palette.text }]}>
+                +{options.shadow_lift}%
+              </Text>
+            </View>
+            <Slider
+              disabled={options.auto_light}
+              minimumValue={0}
+              maximumValue={100}
+              step={1}
+              value={options.shadow_lift}
+              onValueChange={(v) => onChange({ ...options, shadow_lift: Math.round(v) })}
+              minimumTrackTintColor={options.auto_light ? palette.muted : palette.accent}
+              maximumTrackTintColor={palette.border}
+              thumbTintColor={options.auto_light ? palette.muted : palette.accent}
+            />
+          </View>
+
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHeader}>
+              <Text style={[styles.controlLabel, { color: palette.text }]}>
+                Giảm vùng sáng (Highlight)
+              </Text>
+              <Text style={[styles.sliderVal, { color: palette.text }]}>
+                -{options.highlight_recover}%
+              </Text>
+            </View>
+            <Slider
+              disabled={options.auto_light}
+              minimumValue={0}
+              maximumValue={100}
+              step={1}
+              value={options.highlight_recover}
+              onValueChange={(v) => onChange({ ...options, highlight_recover: Math.round(v) })}
+              minimumTrackTintColor={options.auto_light ? palette.muted : palette.accent}
+              maximumTrackTintColor={palette.border}
+              thumbTintColor={options.auto_light ? palette.muted : palette.accent}
+            />
+          </View>
         </View>
 
         {/* Auto-Straighten Toggle */}
@@ -464,7 +549,7 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
           />
         </View>
 
-        {/* Natural Smooth Skin Slider ("Mịn da", default 80% / 50% in Chân dung) */}
+        {/* Natural Smooth Skin Slider ("Mịn da", default 50%) */}
         <View style={styles.sliderBlock}>
           <View style={styles.sliderHeader}>
             <View style={{ flex: 1 }}>
@@ -487,6 +572,33 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
           />
         </View>
 
+        {/* Blemish & Mole Removal Slider ("Xoá mụn, mụn ruồi", default 30% on ALL 3 tabs) */}
+        <View style={styles.sliderBlock}>
+          <View style={styles.sliderHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.controlLabel, { color: palette.text }]}>
+                Xoá mụn, mụn ruồi
+              </Text>
+              <Text style={[styles.controlHint, { color: palette.muted }]}>
+                Làm sạch nốt mụn, mụn ruồi &amp; khuyết điểm nhỏ • Giữ vân da, khóa mắt/môi
+              </Text>
+            </View>
+            <Text style={[styles.sliderVal, { color: palette.text }]}>
+              {options.blemish_removal}%
+            </Text>
+          </View>
+          <Slider
+            minimumValue={0}
+            maximumValue={100}
+            step={1}
+            value={options.blemish_removal}
+            onValueChange={(v) => onChange({ ...options, blemish_removal: Math.round(v) })}
+            minimumTrackTintColor={palette.accent}
+            maximumTrackTintColor={palette.border}
+            thumbTintColor={palette.accent}
+          />
+        </View>
+
         {/* Dedicated Portrait Retouching Tools (Tab "Chân dung") */}
         {showPortraitTools && (
           <View
@@ -503,31 +615,6 @@ export const ProcessingControls: React.FC<ProcessingControlsProps> = ({
                 TINH CHỈNH CHÂN DUNG
               </Text>
               <Text style={[styles.controlHint, { color: palette.muted }]}>Giữ nguyên nhân dạng</Text>
-            </View>
-
-            {/* Nhặt mụn (default 50%) */}
-            <View style={styles.sliderBlock}>
-              <View style={styles.sliderHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.controlLabel, { color: palette.text }]}>Nhặt mụn</Text>
-                  <Text style={[styles.controlHint, { color: palette.muted }]}>
-                    Làm sạch nốt mụn, khuyết điểm nhỏ mà vẫn giữ vân da thật
-                  </Text>
-                </View>
-                <Text style={[styles.sliderVal, { color: palette.text }]}>
-                  {options.blemish_removal}%
-                </Text>
-              </View>
-              <Slider
-                minimumValue={0}
-                maximumValue={100}
-                step={1}
-                value={options.blemish_removal}
-                onValueChange={(v) => onChange({ ...options, blemish_removal: Math.round(v) })}
-                minimumTrackTintColor={palette.accent}
-                maximumTrackTintColor={palette.border}
-                thumbTintColor={palette.accent}
-              />
             </View>
 
             {/* Đánh khối mặt (default 30%) */}
@@ -937,5 +1024,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 12,
     gap: 10,
+  },
+  manualLightPanel: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
   },
 });
